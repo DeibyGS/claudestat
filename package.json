@@ -119,7 +119,7 @@
     "lint": "tsc --noEmit --strict"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.88.0",
+    "@anthropic-ai/sdk": "^1.24.0",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "chokidar": "^3.6.0",
     "commander": "^12.1.0",

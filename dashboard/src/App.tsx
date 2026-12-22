@@ -609,7 +609,7 @@ export default function App() {
                 now={Date.now()}
               />
             )}
-            {selectedSession && <LiveMetricCards snapshot={turnsSnapshot} />}
+            {selectedSession && <LiveMetricCards snapshot={turnsSnapshot} estimatedThinking={selectedSession.source !== 'opencode'} />}
             <LiveBlocks
               key={activeLiveSessionId}
               attention={

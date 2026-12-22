@@ -125,6 +125,12 @@ function nullableSum(turns: AssistantTurnRow[], key: 'lines_added' | 'lines_remo
   return known ? sum : null
 }
 
+/** Distinct edited paths across the session, or null when no turn has patch data (OC). */
+function filesTouched(turns: AssistantTurnRow[]): number | null {
+  if (!turns.some(t => t.files_touched)) return null
+  return new Set(turns.flatMap(t => t.files_touched ?? [])).size
+}
+
 // S8 — live focus data: per-turn S1-S4 metrics plus session totals. Totals for
 // lines ±/thinking stay null when no turn in the session has that metric at all
 // (e.g. an OC session — S6), rather than a misleading 0.
@@ -144,6 +150,7 @@ replayRouter.get('/api/sessions/:id/turns', (req: Request, res: Response) => {
       api_ms:  turns.reduce((s, t) => s + (t.api_ms  ?? 0), 0),
       tool_ms: turns.reduce((s, t) => s + (t.tool_ms ?? 0), 0),
       thinking_tokens_est: nullableSum(turns, 'thinking_tokens_est'),
+      files_touched: filesTouched(turns),
       compactions,
     },
   })

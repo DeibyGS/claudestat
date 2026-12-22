@@ -44,10 +44,10 @@ describe('GET /api/sessions/:id/turns', () => {
     dbOps.upsertAssistantTurns(sid, [
       { turn_index: 0, ts: 1000, error_count: 0, output_chars: 1, context_used: 0,
         cost_usd: 0.5, priced: true, input_tokens: 10, output_tokens: 5,
-        lines_added: 3, lines_removed: 1, api_ms: 100, tool_ms: 50, thinking_tokens_est: 7 },
+        lines_added: 3, lines_removed: 1, api_ms: 100, tool_ms: 50, thinking_tokens_est: 7, files_touched: ['a.ts', 'b.ts'] },
       { turn_index: 1, ts: 2000, error_count: 0, output_chars: 1, context_used: 0,
         cost_usd: null, priced: false, input_tokens: 1, output_tokens: 1,
-        lines_added: 2, lines_removed: 0, api_ms: 200, tool_ms: 0 },
+        lines_added: 2, lines_removed: 0, api_ms: 200, tool_ms: 0, files_touched: ['b.ts'] },
     ])
     dbOps.upsertCompactions(sid, [{ ts: 1500, trigger: 'auto', pre_tokens: 9000 }])
 
@@ -62,6 +62,7 @@ describe('GET /api/sessions/:id/turns', () => {
     assert.equal(res.body.totals.api_ms, 300)
     assert.equal(res.body.totals.tool_ms, 50)
     assert.equal(res.body.totals.thinking_tokens_est, 7)  // only turn 0 has it
+    assert.equal(res.body.totals.files_touched, 2)        // a.ts, b.ts distinct across turns
     assert.equal(res.body.totals.compactions.length, 1)
     assert.equal(res.body.totals.compactions[0].trigger, 'auto')
   })
@@ -80,6 +81,7 @@ describe('GET /api/sessions/:id/turns', () => {
     assert.equal(res.body.totals.lines_added, null)
     assert.equal(res.body.totals.lines_removed, null)
     assert.equal(res.body.totals.thinking_tokens_est, null)
+    assert.equal(res.body.totals.files_touched, null)
     assert.equal(res.body.totals.api_ms, 50)   // always a number — never null
   })
 })

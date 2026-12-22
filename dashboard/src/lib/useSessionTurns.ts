@@ -9,6 +9,8 @@ export interface TurnMetric {
   input_tokens?: number
   cache_read?: number
   cache_creation?: number
+  output_tokens?: number
+  thinking_tokens_est?: number
 }
 
 export interface CompactionMetric {
@@ -22,6 +24,8 @@ export interface TurnTotals {
   api_ms: number | null
   tool_ms: number | null
   thinking_tokens_est: number | null
+  /** Distinct paths of successful Edit/MultiEdit/Write; null when the source has no patch data (OC). */
+  files_touched?: number | null
   compactions: CompactionMetric[]
 }
 

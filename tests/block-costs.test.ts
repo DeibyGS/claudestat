@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { costsByBlock } from '../dashboard/src/lib/blockCosts'
+import { costsByBlock, mergeSessionBlockCosts, mergeInitBlockCosts } from '../dashboard/src/lib/blockCosts'
 
 const block = (index: number, firstTs: number | undefined, endTs?: number) =>
   ({ index, tools: firstTs === undefined ? [] : [{ ts: firstTs }], endTs })
@@ -84,4 +84,34 @@ test('T5d review: OpenCode chat-only turn (prompt index 0, no block) is not adde
   const m = costsByBlock(blocks, [cost(1, { startTs: 120 }), cost(5, { startTs: 220 }), cost(2, { startTs: 320 })], prompts)
   assert.equal(usd(m, 1), 1)
   assert.equal(usd(m, 2), 2)
+})
+
+// Gap after T5d: SSE init only carries the latest CC/OC session's history, so a
+// session picked later in Live fetches its own and merges it in.
+test('mergeSessionBlockCosts replaces that session history and keeps other sessions', () => {
+  const all = [
+    { ...cost(1, { startTs: 100 }), sessionId: 'a' },
+    { ...cost(9, { startTs: 100 }), sessionId: 'b' },
+  ]
+  const fetched = [cost(1, { startTs: 100 }), cost(2, { startTs: 200 })]
+  const out = mergeSessionBlockCosts(all, 'a', fetched)
+  assert.deepEqual(out.filter(c => c.sessionId === 'a').map(c => c.totalUsd), [1, 2])
+  assert.deepEqual(out.filter(c => c.sessionId === 'b').map(c => c.totalUsd), [9])
+})
+
+test('mergeSessionBlockCosts does not double-count a CC live entry already in the history', () => {
+  // CC live block_cost entries carry only endTs; the fresh history already has that block
+  const all = [{ ...cost(2, { endTs: 250 }), sessionId: 'a' }]
+  const fetched = [cost(1, { startTs: 100, endTs: 150 }), cost(2, { startTs: 200, endTs: 250 })]
+  const out = mergeSessionBlockCosts(all, 'a', fetched)
+  assert.deepEqual(out.map(c => c.totalUsd), [1, 2])
+})
+
+test('mergeInitBlockCosts keeps sessions the SSE init does not carry', () => {
+  // Focused (non-latest) session 'old' must survive a reconnect's init
+  const prev = [{ ...cost(5, { startTs: 1 }), sessionId: 'old' }, { ...cost(1, { startTs: 1 }), sessionId: 'latest' }]
+  const init = [{ ...cost(1, { startTs: 1 }), sessionId: 'latest' }, { ...cost(2, { startTs: 2 }), sessionId: 'latest' }]
+  const out = mergeInitBlockCosts(prev, init)
+  assert.deepEqual(out.filter(c => c.sessionId === 'old').map(c => c.totalUsd), [5])
+  assert.deepEqual(out.filter(c => c.sessionId === 'latest').map(c => c.totalUsd), [1, 2])
 })

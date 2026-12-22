@@ -24,6 +24,7 @@ import { knownContextWindow } from './lib/pricing'
 import { LiveEventFeed, type FeedEvent } from './components/LiveEventFeed'
 import { fmtTok } from './components/shared'
 import { mergeLiveEvent } from './lib/liveEvents'
+import { mergeSessionBlockCosts, mergeInitBlockCosts } from './lib/blockCosts'
 
 const VIEW_STORAGE_KEY = 'cs-view'
 
@@ -232,7 +233,9 @@ export default function App() {
   }, [])
 
   // ccSessionId — necesario antes de los effects para evitar TDZ en deps arrays
-  const ccSessionId = activeSources.find(s => s.sessionId === activeLiveSessionId && s.source === 'claude-code')?.sessionId
+  // From liveSessionRows (like the OC side), not activeSources: a Recent CC session
+  // picked in Live must load its own events, not keep the previous session's.
+  const ccSessionId = liveSessionRows.find(r => r.sessionId === activeLiveSessionId && r.source === 'claude-code')?.sessionId
 
   // ── Todos los eventos históricos: cargar cuando cambia la sesión ─────────────
   // Guard: si ccSessionId está seteado, el efecto de polling CC (10s) ya hace este fetch
@@ -249,6 +252,22 @@ export default function App() {
       })
       .catch(() => {})
   }, [state.sessionId, ccSessionId])
+
+  // ── Block cost history of the focused session ──────────────────────────────
+  // The SSE init only carries the latest CC/OC session's history; any other
+  // session picked in Live would show no block costs without this fetch.
+  useEffect(() => {
+    if (!activeLiveSessionId) return
+    let cancelled = false
+    fetch(`/api/sessions/${encodeURIComponent(activeLiveSessionId)}/block-costs`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (cancelled || !Array.isArray(d?.blockCosts)) return
+        setState(prev => ({ ...prev, blockCosts: mergeSessionBlockCosts(prev.blockCosts, activeLiveSessionId, d.blockCosts) }))
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [activeLiveSessionId])
 
   // ── Prompts: cargar cuando cambia la sesión ────────────────────────────────
   useEffect(() => {
@@ -402,6 +421,8 @@ export default function App() {
   useEffect(() => {
     if (!ccSessionId) return
     let cancelled = false
+    setClaudeCodeEvents([])
+    setClaudeCodePrompts([])
     function fetchEvents() {
       Promise.all([
         fetch(`/api/session-events?session_id=${ccSessionId}`),
@@ -677,7 +698,7 @@ function handleMessage(prev: AppState, msg: any): AppState {
       events:           (msg.events || []) as TraceEvent[],
       cost:             buildCost(s),
       sessionState:     (s.state as SessionState) ?? 'idle',
-      blockCosts:       (msg.blockCosts || []) as BlockCost[],  // ya vienen tagged con su sessionId real (ver stream.ts)
+      blockCosts:       mergeInitBlockCosts(prev.blockCosts, (msg.blockCosts || []) as BlockCost[]),  // tagged with their real sessionId (see stream.ts)
       subAgentSessions: (msg.subAgentSessions || []) as SubAgentSession[],
       pendingBlockCostBySession: {},
     }

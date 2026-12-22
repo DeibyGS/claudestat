@@ -512,9 +512,11 @@ function tsOf(iso: unknown): number | undefined {
   return Number.isNaN(ms) ? undefined : ms
 }
 
-export async function getAllBlockCostsForSession(sessionId: string): Promise<BlockCostEntry[]> {
+// fresh: skip the TTL so the history includes every block written so far (Live
+// replaces its copy of the session with it — a stale one would drop blocks)
+export async function getAllBlockCostsForSession(sessionId: string, opts: { fresh?: boolean } = {}): Promise<BlockCostEntry[]> {
   const cached = blockCostCache.get(sessionId)
-  if (cached && Date.now() - cached.ts < BLOCK_COST_TTL) return cached.data
+  if (!opts.fresh && cached && Date.now() - cached.ts < BLOCK_COST_TTL) return cached.data
   if (costCacheLocks.get(sessionId)) return cached?.data ?? []
   costCacheLocks.set(sessionId, true)
   try {

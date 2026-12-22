@@ -1,0 +1,10 @@
+/* Dashboard-only additions on top of the design system (tokens.css and
+   components.css stay byte-identical to the design system copies). */
+
+/* ≤900px the sidebar foot is hidden, so theme + settings move into the bar
+   as icon tiles (live-polish S2/S3). Sticky so they stay visible while the
+   nav tiles scroll horizontally underneath. */
+.cs-side-mini { display: none }
+@media (max-width: 900px) {
+  .cs-side-mini { display: flex; gap: 8px; margin-left: auto; padding-left: 8px; flex: none; position: sticky; right: 0; background: var(--panel); border-left: 1px solid var(--line); box-shadow: 16px 0 0 var(--panel) }
+}

@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.25.0] - 2026-12-22
+
+### Added
+
+- **Live tab redesign on the claudestat design system** — bundled IBM Plex Sans / JetBrains Mono (no external requests), design tokens and components, and a Light/Dark/Auto theme switch in the sidebar (#108)
+- **KPI tiles and metrics band in the Live focus column** — context runway, current block vs session average, session $/h, cache savings; lines ±, API vs tools time, thinking share, compactions timeline and cost per turn (#112, #113)
+- **Weekly usage and top models by cost in the quota strip** (#114)
+
+### Changed
+
+- **Live session list and event feed** — sessions grouped into Active/Recent with sub-agent trees; the feed shows one line per event with shortened MCP tool names and folded repeats (#109)
+- **Live focus column scrolls as one page** with a full-width Blocks card and a step tree on `cs-tree` spans (#110, #111)
+- Removed unused TracePanel components and dead dashboard state (#116)
+
+### Fixed
+
+- **Usage API quota values went stale between daemon ticks** (#115)
+- **Block costs landed on the wrong block** — costs are matched to blocks by prompt time instead of position (#117)
+- **Skill calls showed raw JSON in the events feed** — they now show the skill name and args (#118)
+- **Sessions picked in Live showed no block costs or the previous session's events** — any session now loads its own block cost history and Claude Code events (#119)
+
 ## [1.24.0] - 2026-12-22
 
 ### Fixed

@@ -544,6 +544,7 @@ export default function App() {
     ...claudeCodeEvents.map(e => ({ ...e, _src: 'cc' as const })),
     ...opencodeEvents.map(e => ({ ...e, _src: 'oc' as const })),
   ].sort((a, b) => b.ts - a.ts), [claudeCodeEvents, opencodeEvents])
+  const feedProjects = useMemo(() => new Map(liveSessionRows.map(r => [r.sessionId, r.project])), [liveSessionRows])
 
   return (
     <div className="cs-app">
@@ -617,7 +618,10 @@ export default function App() {
                 ocModelUsage={isClaudeCode ? undefined : ocModelUsage}
               />
             </div>
-            <LiveEventFeed events={feedEvents} />
+            {/* Padded until T5 moves the feed into the single focus scroll (S5). */}
+            <div style={{ padding: '8px 24px 12px', flexShrink: 0 }}>
+              <LiveEventFeed events={feedEvents} projects={feedProjects} />
+            </div>
           </div>
         </div>
       )}

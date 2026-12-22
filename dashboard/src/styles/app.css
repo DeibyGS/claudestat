@@ -27,3 +27,14 @@
 @media (max-width: 900px) {
   .cs-focus { padding: 12px 16px 20px }
 }
+
+/* Step tree without the cost column: calls carry no per-call cost, so the
+   grid keeps Step · Timeline · Duration (≤560px drops the timeline). */
+.cs-tree-nc { display: flex; flex-direction: column; gap: 6px; min-width: 0 }
+.cs-tree-nc .cs-tree-head, .cs-tree-nc .cs-span { grid-template-columns: minmax(0, 1fr) 160px 56px }
+.cs-tree-nc .cs-span[role="button"] { cursor: pointer; border-radius: 2px }
+.cs-tree-nc .cs-span[role="button"]:hover { background: var(--panel-2) }
+.cs-tree-nc .cs-span[role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+@media (max-width: 560px) {
+  .cs-tree-nc .cs-tree-head, .cs-tree-nc .cs-span { grid-template-columns: minmax(0, 1fr) 56px }
+}

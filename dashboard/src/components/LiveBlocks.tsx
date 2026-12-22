@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { BlockCost, CostInfo, SessionState, SubAgentSession, TraceEvent } from '../types'
 import { groupBlocks, blockDuration, fmtUsd, fmtTok, type Block, type SessionPromptItem } from './TracePanel/utils'
-import { BlockDetailPanel } from './TracePanel/BlockDetailPanel'
+import { StepTree } from './StepTree'
 
 const DAGView = lazy(() => import('./DAGView').then(m => ({ default: m.DAGView })))
 
@@ -12,12 +12,6 @@ function promptFor(block: Block, prompts: SessionPromptItem[]): SessionPromptIte
   let best: SessionPromptItem | undefined
   for (const p of prompts) if (p.ts <= start && (!best || p.ts > best.ts)) best = p
   return best
-}
-
-function toActorLabel(model?: string): string {
-  if (!model) return 'Claude'
-  const seg = model.split(/[-/]/)[0].toLowerCase()
-  return seg === 'claude' ? 'Claude' : seg.charAt(0).toUpperCase() + seg.slice(1)
 }
 
 const blockUsd = (bc?: BlockCost) => bc ? bc.inputUsd + bc.outputUsd : 0
@@ -66,7 +60,6 @@ function BlockChart({ blocks, blockCosts, selected, onSelect }: {
 interface Props {
   attention:         ReactNode
   events:            TraceEvent[]
-  startedAt:         number
   blockCosts:        BlockCost[]
   prompts:           SessionPromptItem[]
   cost?:             CostInfo
@@ -75,7 +68,7 @@ interface Props {
   cliLabel:          string
 }
 
-export function LiveBlocks({ attention, events, startedAt, blockCosts, prompts, cost, sessionState, subAgentSessions, cliLabel }: Props) {
+export function LiveBlocks({ attention, events, blockCosts, prompts, cost, sessionState, subAgentSessions, cliLabel }: Props) {
   const blocks = useMemo(() => groupBlocks(events), [events])
   const listRef = useRef<HTMLDivElement>(null)
   const [pinned, setPinned] = useState<number | null>(null)   // null = follow the latest block
@@ -92,9 +85,10 @@ export function LiveBlocks({ attention, events, startedAt, blockCosts, prompts, 
     if (pinned === null) listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' })
   }, [blocks.length, pinned])
 
+  const selectedPrompt = selected ? promptFor(selected, prompts) : undefined
+
   const select = useCallback((i: number) => setPinned(i === lastIdx ? null : i), [lastIdx])
   const total = blocks.reduce((a, b) => a + blockUsd(blockCosts[b.index - 1]), 0)
-  const actorLabel = toActorLabel(cost?.model)
 
   return (
     <>
@@ -142,25 +136,17 @@ export function LiveBlocks({ attention, events, startedAt, blockCosts, prompts, 
                 )
               })}
             </div>
-            {/* Step tree keeps the legacy BlockDetailPanel (height: 100%, own scroll) until
-                live-polish T5 (c2) restyles it, so the pane gets a fixed height. */}
-            <div className="cs-bdetail" style={{ padding: 0, height: 520 }}>
+            <div className="cs-bdetail">
+              {selectedPrompt && <div className="cs-prompt">Prompt: <b>“{selectedPrompt.text}”</b></div>}
               {view === 'flow' ? (
-                <div style={{ height: '100%' }}>
+                // DAGView fills its parent, so the flow pane gets a fixed height.
+                <div style={{ height: 520 }}>
                   <Suspense fallback={<div className="cs-slist-empty">Loading…</div>}>
                     <DAGView cost={cost} subAgentSessions={subAgentSessions} sessionState={sessionState} events={events} cliLabel={cliLabel} />
                   </Suspense>
                 </div>
               ) : selected && (
-                <BlockDetailPanel
-                  key={selected.index}
-                  block={selected}
-                  startedAt={startedAt}
-                  blockCost={blockCosts[selected.index - 1]}
-                  sessionModel={cost?.model}
-                  prompt={promptFor(selected, prompts)?.text}
-                  defaultActorLabel={actorLabel}
-                />
+                <StepTree key={selected.index} block={selected} promptTs={selectedPrompt?.ts} />
               )}
             </div>
           </div>

@@ -597,7 +597,6 @@ export default function App() {
                 />
               }
               events={isClaudeCode || !selectedSession ? ccEvents : opencodeEvents}
-              startedAt={focusStartedAt}
               blockCosts={state.blockCosts.filter(b => !b.sessionId || b.sessionId === activeLiveSessionId)}
               prompts={isClaudeCode ? claudeCodePrompts : opencodePrompts}
               cost={sourceCost}

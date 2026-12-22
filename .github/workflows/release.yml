@@ -25,6 +25,12 @@ jobs:
 
       - run: npm ci
 
+      # tests/live-metrics.test.ts renders dashboard components, so the gate
+      # needs the dashboard's dependencies (react) before running the suite
+      - name: Install dashboard dependencies
+        run: npm ci
+        working-directory: dashboard
+
       - name: package.json matches the tag
         run: |
           VERSION="${GITHUB_REF_NAME#v}"

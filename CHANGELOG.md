@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.0] - 2026-12-22
+
 ### Fixed
 
 - **Project, branch and tool calls missing when hooks were off** — Claude Code sessions now take `cwd`, `gitBranch` and every `tool_use` straight from the JSONL, so Read/Grep/Bash/Edit calls, the project and the branch show up without hooks. A call reported by both the hook and the JSONL is stored once, keyed by its `tool_use` id
@@ -23,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Design tokens, a grouped sidebar and a pinned quota strip** across every dashboard view (#98)
 - **Live tab focus view** — a session list with nested sub-agents, a focus header, an "Atención" card surfacing loops/persistent errors/waiting sessions, a cost-per-block chart and a live cross-session event feed (#99)
 - **Live metric cards** for the selected session — lines added/removed, API vs tool time, thinking tokens, compactions with their latest pre-compaction tokens and a per-turn cost sparkline (#101)
+
+### Security
+
+- **Dependency advisories cleared** — lockfile updates fix critical `cross-spawn` and `proxy-addr` plus high `body-parser`, `fast-uri`, `qs` and `@modelcontextprotocol/sdk` advisories; dashboard build tooling reports zero advisories (#103)
+- **Zod upgraded to v4** — fixes memory exhaustion when validating oversized constrained collections (GHSA-mrhx-c7xc-m3w5) (#104)
+- **`@anthropic-ai/sdk` upgraded to v1** — clears the advisory affecting 0.79–0.91; the optional session summarizer now sends API version `2026-10-21` (#105)
 
 ## [1.23.1] - 2026-11-07
 

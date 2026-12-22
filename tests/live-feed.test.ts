@@ -71,3 +71,8 @@ test('S8 summarizes a JSON tool input to its main field so the line stays readab
   assert.equal(summarizeInput('{"tabId":7}'), '{"tabId":7}')
   assert.equal(summarizeInput('plain text'), 'plain text')
 })
+
+test('feed shows a Skill call by its name and args, not raw JSON', () => {
+  assert.equal(summarizeInput('{"skill":"code-review","args":"medium"}'), 'code-review medium')
+  assert.equal(summarizeInput('{"skill":"checkpoint"}'), 'checkpoint')
+})

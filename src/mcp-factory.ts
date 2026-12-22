@@ -47,9 +47,10 @@ function jsonSchemaToZodShape(schema: Record<string, unknown> | undefined): z.Zo
   if (!schema || (schema as any).type !== 'object') return undefined
   const props = ((schema as any).properties ?? {}) as Record<string, any>
   const required = Array.isArray(schema.required) ? (schema.required as string[]) : []
-  const shape: z.ZodRawShape = {}
+  // Zod 4 types ZodRawShape as readonly, so build a mutable record first
+  const shape: Record<string, z.ZodType> = {}
   for (const [key, prop] of Object.entries(props)) {
-    let zz: z.ZodTypeAny
+    let zz: z.ZodType
     switch (prop?.type) {
       case 'number':   zz = z.number(); break
       case 'integer':  zz = z.number().int(); break

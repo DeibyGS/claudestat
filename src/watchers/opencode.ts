@@ -183,6 +183,7 @@ function stepFinishRowToBlockCost(row: StepFinishRow, contextWindow: number, api
     context_used:   row.total_tokens,
     context_window: contextWindow,
     apiEquivalentUsd: apiPricing ? costFromPricing(apiPricing, usage) : null,
+    startTs:        row.time_created || undefined,
   }
 }
 

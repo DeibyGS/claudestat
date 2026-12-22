@@ -733,7 +733,7 @@ function handleMessage(prev: AppState, msg: any): AppState {
   if (msg.type === 'block_cost') {
     const p = msg.payload
     if (!p.session_id) return prev
-    const entry: BlockCost = { inputUsd: p.inputUsd, outputUsd: p.outputUsd, totalUsd: p.totalUsd, inputTokens: p.inputTokens ?? 0, outputTokens: p.outputTokens ?? 0, cacheRead: p.cacheRead, cache_creation: p.cacheCreate, context_used: p.context_used, context_window: p.context_window, sessionId: p.session_id }
+    const entry: BlockCost = { inputUsd: p.inputUsd, outputUsd: p.outputUsd, totalUsd: p.totalUsd, inputTokens: p.inputTokens ?? 0, outputTokens: p.outputTokens ?? 0, cacheRead: p.cacheRead, cache_creation: p.cacheCreate, context_used: p.context_used, context_window: p.context_window, sessionId: p.session_id, startTs: p.startTs, endTs: p.endTs }
     // OC (y otras fuentes poll-based) no emiten un 'Stop' de hook: cada block_cost ya
     // representa un turno completo (step-finish), así que va directo a blockCosts en
     // vez de acumularse en pendingBlockCostBySession esperando un Stop que nunca llega.
@@ -752,6 +752,8 @@ function handleMessage(prev: AppState, msg: any): AppState {
       context_used:   entry.context_used,
       context_window: entry.context_window,
       sessionId:      p.session_id,
+      startTs:        pend.startTs ?? entry.startTs,
+      endTs:          entry.endTs ?? pend.endTs,
     } : entry
     return { ...prev, pendingBlockCostBySession: { ...prev.pendingBlockCostBySession, [p.session_id]: merged } }
   }

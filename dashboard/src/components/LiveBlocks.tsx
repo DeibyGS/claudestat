@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import type { BlockCost, CostInfo, SessionState, SubAgentSession, TraceEvent } from '../types'
 import { groupBlocks, blockDuration, fmtUsd, fmtTok, type Block, type SessionPromptItem } from './TracePanel/utils'
 import { StepTree } from './StepTree'
+import { costsByBlock } from '../lib/blockCosts'
 
 const DAGView = lazy(() => import('./DAGView').then(m => ({ default: m.DAGView })))
 
@@ -20,10 +21,10 @@ const blockUsd = (bc?: BlockCost) => bc ? bc.inputUsd + bc.outputUsd : 0
 
 const W = 380, BASE = 90, TOP = 8
 
-function BlockChart({ blocks, blockCosts, selected, onSelect }: {
-  blocks: Block[]; blockCosts: BlockCost[]; selected: number; onSelect: (i: number) => void
+function BlockChart({ blocks, costByBlock, selected, onSelect }: {
+  blocks: Block[]; costByBlock: Map<number, BlockCost>; selected: number; onSelect: (i: number) => void
 }) {
-  const costs = blocks.map(b => blockUsd(blockCosts[b.index - 1]))
+  const costs = blocks.map(b => blockUsd(costByBlock.get(b.index)))
   const priced = costs.filter(c => c > 0)
   if (priced.length === 0) return <div className="cs-slist-empty">No priced blocks yet</div>
   const max = Math.max(...priced)
@@ -37,7 +38,7 @@ function BlockChart({ blocks, blockCosts, selected, onSelect }: {
       aria-label={`Cost per block: ${blocks.length} blocks, selected ${fmtUsd(cur)}, average ${fmtUsd(avg)}`}>
       <line className="grid" x1="0" x2={W} y1={BASE} y2={BASE} />
       {blocks.map((b, i) => {
-        const bc = blockCosts[b.index - 1]
+        const bc = costByBlock.get(b.index)
         const h = costs[i] > 0 ? Math.max(2, BASE - y(costs[i])) : 2
         return (
           <rect key={b.index} className={`bar${b.index === selected ? ' cur' : ''}`}
@@ -88,7 +89,9 @@ export function LiveBlocks({ attention, events, blockCosts, prompts, cost, sessi
   const selectedPrompt = selected ? promptFor(selected, prompts) : undefined
 
   const select = useCallback((i: number) => setPinned(i === lastIdx ? null : i), [lastIdx])
-  const total = blocks.reduce((a, b) => a + blockUsd(blockCosts[b.index - 1]), 0)
+  // Matched by time, not position (T5d): see lib/blockCosts
+  const costByBlock = useMemo(() => costsByBlock(blocks, blockCosts, prompts), [blocks, blockCosts, prompts])
+  const total = blocks.reduce((a, b) => a + blockUsd(costByBlock.get(b.index)), 0)
 
   return (
     <>
@@ -97,7 +100,7 @@ export function LiveBlocks({ attention, events, blockCosts, prompts, cost, sessi
         <section className="cs-card" aria-label="Cost per block">
           <div className="cs-card-h"><h2>Cost per block</h2><span className="r">this session</span></div>
           <div className="cs-card-b">
-            <BlockChart blocks={blocks} blockCosts={blockCosts} selected={selectedIdx} onSelect={select} />
+            <BlockChart blocks={blocks} costByBlock={costByBlock} selected={selectedIdx} onSelect={select} />
           </div>
         </section>
       </div>
@@ -123,7 +126,7 @@ export function LiveBlocks({ attention, events, blockCosts, prompts, cost, sessi
             <div className="cs-blist" ref={listRef}>
               {blocks.map((b, i) => {
                 const running = !b.hasStop && i === blocks.length - 1
-                const usd = blockUsd(blockCosts[b.index - 1])
+                const usd = blockUsd(costByBlock.get(b.index))
                 const title = promptFor(b, prompts)?.text || b.textPreview || `Block ${b.index}`
                 return (
                   <button key={b.index} type="button" className={`cs-bitem${running ? ' running' : ''}`}

@@ -159,6 +159,9 @@ export function getOpencodeEvents(sessionId: string): { events: TraceEvent[]; to
       const role = v2 ? (msg.type ?? '') : msgData.role
 
       if (role === 'user') {
+        // A turn without tools gets no block, but its prompt still bounds the turn so
+        // the dashboard doesn't add its step costs to the previous block (index 0 = no block)
+        if (!turnHasTools && pendingPrompt) prompts.push({ index: 0, ts: pendingPrompt.ts, text: pendingPrompt.text })
         closeTurn()
 
         const text = readPromptText(msg)

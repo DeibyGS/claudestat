@@ -483,6 +483,8 @@ export const onCostUpdate: CostUpdateCallback = (sessionId, cost, source) => {
         cacheCreate:   cost.lastEntry.cacheCreate,
         context_used:  cost.lastEntry.context_used,
         context_window: cost.lastEntry.context_window,
+        startTs:       cost.lastEntry.startTs,
+        endTs:         cost.lastEntry.endTs,
       }
     })
 

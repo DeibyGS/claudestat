@@ -174,6 +174,7 @@ export async function processJSONL(filePath: string): Promise<CostUpdate | null>
         cacheRead: lastCacheRead, cacheCreate: lastCacheCreate,
         context_used: totals.context_used,
         context_window: totals.context_window,
+        endTs: totals.lastTs,
       }
     }
 
@@ -504,6 +505,13 @@ const blockCostCache = new Map<string, { data: BlockCostEntry[]; ts: number }>()
 const costCacheLocks = new Map<string, boolean>()
 const BLOCK_COST_TTL = 5 * 60_000
 
+/** ISO timestamp of a JSONL line → ms, or undefined when missing/invalid. */
+function tsOf(iso: unknown): number | undefined {
+  if (typeof iso !== 'string') return undefined
+  const ms = new Date(iso).getTime()
+  return Number.isNaN(ms) ? undefined : ms
+}
+
 export async function getAllBlockCostsForSession(sessionId: string): Promise<BlockCostEntry[]> {
   const cached = blockCostCache.get(sessionId)
   if (cached && Date.now() - cached.ts < BLOCK_COST_TTL) return cached.data
@@ -534,7 +542,7 @@ export async function getAllBlockCostsForSession(sessionId: string): Promise<Blo
                 ? ((msgContent as any[]).find((c: any) => c?.type === 'text')?.text ?? '')
                 : ''
             if (text.includes('<system-reminder>') || text.includes('<command-name>')) continue
-            current = { inputUsd: 0, outputUsd: 0, totalUsd: 0, inputTokens: 0, outputTokens: 0 }
+            current = { inputUsd: 0, outputUsd: 0, totalUsd: 0, inputTokens: 0, outputTokens: 0, startTs: tsOf(obj.timestamp) }
             result.push(current)
           }
           if (obj.type === 'assistant' && current) {
@@ -553,6 +561,7 @@ export async function getAllBlockCostsForSession(sessionId: string): Promise<Blo
             current.inputTokens += inTok; current.outputTokens += outTok
             current.context_used = inTok
             current.context_window = getContextWindow(model)
+            current.endTs = tsOf(obj.timestamp) ?? current.endTs
           }
         } catch { /* skip malformed */ }
       }

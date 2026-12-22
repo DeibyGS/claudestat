@@ -62,6 +62,8 @@ export interface BlockCost {
   context_used?:   number  // tokens de contexto activo al final del bloque
   context_window?: number  // tamaño máximo del modelo
   sessionId?:      string  // sesión a la que pertenece este bloque
+  startTs?:        number  // ms anchors to match a cost to its block by time (lib/blockCosts)
+  endTs?:          number
 }
 
 export interface SubAgentSession {

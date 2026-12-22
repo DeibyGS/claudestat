@@ -370,6 +370,9 @@ export interface BlockCostEntry {
   context_used?:   number
   context_window?: number
   apiEquivalentUsd?: number | null  // OpenCode: API price of this step's tokens (null = not in catalog)
+  // Time anchors (ms) that let the dashboard match a cost to its block by time, not position
+  startTs?: number  // CC history: prompt that opened the block · OC: step start
+  endTs?:   number  // last API call counted in the entry
 }
 
 /** 'subscription' = provider reported $0; 'api' = provider reported a cost; 'free' = $0 model. */

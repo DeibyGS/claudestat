@@ -3,6 +3,7 @@ export interface TraceEvent {
   tool_name?:    string
   tool_input?:   string
   tool_output?:  string
+  tool_response?: string  // DB rows from /api/session-events (CC) carry the output here
   ts:            number
   duration_ms?:  number
   session_id?:   string

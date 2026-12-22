@@ -6,8 +6,9 @@ export interface LiveSessionItem {
 }
 
 export interface LiveSessionGroups {
-  active: LiveSessionItem[]
-  recent: LiveSessionItem[]
+  active:    LiveSessionItem[]
+  recent:    LiveSessionItem[]
+  liveCount: number   // working/waiting sessions only — not idle members pulled along
 }
 
 const isLive = (r: LiveSessionRow) => r.state === 'working' || r.state === 'waiting_for_input'
@@ -50,7 +51,7 @@ export function groupLiveSessions(rows: LiveSessionRow[]): LiveSessionGroups {
   const lastSeen = (t: LiveSessionItem[]) => Math.max(...t.map(i => i.row.last_seen_ms))
   const active = trees.filter(t => t.some(i => isLive(i.row)))
   const recent = trees.filter(t => !t.some(i => isLive(i.row))).sort((a, b) => lastSeen(b) - lastSeen(a))
-  return { active: active.flat(), recent: recent.flat() }
+  return { active: active.flat(), recent: recent.flat(), liveCount: rows.filter(isLive).length }
 }
 
 export function formatAgo(ts: number, now: number = Date.now()): string {

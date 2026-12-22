@@ -23,6 +23,17 @@ test('S4 a working child pulls its idle parent into Active, keeping tree order a
   assert.deepEqual(recent, [])
 })
 
+test('S3 the live count includes only working/waiting sessions, not idle members of an active tree', () => {
+  const { liveCount } = groupLiveSessions([
+    row('parent', 'idle'),
+    row('child', 'working', 'parent'),
+    row('done1', 'idle', 'parent'),
+    row('done2', 'idle', 'parent'),
+    row('other', 'waiting_for_input'),
+  ])
+  assert.equal(liveCount, 2)
+})
+
 test('S4 waiting_for_input counts as Active; idle trees go to Recent, most recent first', () => {
   const { active, recent } = groupLiveSessions([
     row('old', 'idle', null, 100),

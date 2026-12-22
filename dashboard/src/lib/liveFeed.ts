@@ -27,7 +27,14 @@ export function shortenToolName(name: string): ToolLabel {
 const ERROR_PATTERN = /error:|ENOENT|EACCES|EPERM|permission denied|No such file|(?:^|[^\d])[1-9]\d* failed/i
 
 export function isErrorEvent(e: TraceEvent): boolean {
-  return e.tool_output != null && ERROR_PATTERN.test(e.tool_output)
+  const out = e.tool_output ?? e.tool_response
+  return out != null && ERROR_PATTERN.test(out)
+}
+
+// OpenCode events have no session_id (the feed shows one OC session), so the
+// source tag stands in; an event with neither never folds.
+function foldKey(e: TraceEvent): string | undefined {
+  return e.session_id ?? (e as { _src?: string })._src
 }
 
 export interface FeedRow<E extends TraceEvent = TraceEvent> {
@@ -49,8 +56,8 @@ export function foldFeedEvents<E extends TraceEvent>(events: E[]): FeedRow<E>[] 
     const last = rows[rows.length - 1]
     const raw = e.tool_input ?? e.text_preview
     const input = raw ? summarizeInput(raw) : raw
-    // A missing session_id never folds: two unknowns may be different sessions or sources.
-    if (last && e.session_id && last.event.tool_name === e.tool_name && last.event.session_id === e.session_id && last.error === error) {
+    const key = foldKey(e)
+    if (last && key && last.event.tool_name === e.tool_name && foldKey(last.event) === key && last.error === error) {
       last.count++
       if (input) last.inputs.push(input)
       last.duration_ms += e.duration_ms ?? 0

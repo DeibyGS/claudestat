@@ -73,7 +73,7 @@ export function LiveSessionList({ rows, active, onSelect }: Props) {
       ) : (
         <>
           <section className="cs-sgroup" aria-label="Active">
-            <p className="cs-label">Active <span className="cs-count">{groups.active.length}</span></p>
+            <p className="cs-label">Active <span className="cs-count">{groups.liveCount}</span></p>
             {groups.active.length === 0
               ? <div className="cs-slist-empty">No active sessions</div>
               : renderRows(groups.active, false)}

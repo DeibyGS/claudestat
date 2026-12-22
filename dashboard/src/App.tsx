@@ -552,7 +552,7 @@ export default function App() {
       <Sidebar
         activeTab={activeTab} onTabChange={setActiveTab}
         connStatus={connStatus}
-        liveCount={groupLiveSessions(liveSessionRows).active.length}
+        liveCount={groupLiveSessions(liveSessionRows).liveCount}
         onOpenConfig={() => setConfigOpen(true)}
       />
       <div className="cs-main">

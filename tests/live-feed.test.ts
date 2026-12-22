@@ -41,12 +41,18 @@ test('S8 an error never folds into a successful run, and is flagged', () => {
   assert.deepEqual(rows.map(r => [r.count, r.error]), [[1, false], [1, true], [1, false]])
 })
 
-test('S8 events without a session_id never fold together', () => {
-  const rows = foldFeedEvents([
+test('S8 events without a session_id fold by source tag (OpenCode), never when both are missing', () => {
+  const untagged = foldFeedEvents([
     { type: 'Done', tool_name: 'Bash', ts: 2 },
     { type: 'Done', tool_name: 'Bash', ts: 1 },
   ])
-  assert.deepEqual(rows.map(r => r.count), [1, 1])
+  assert.deepEqual(untagged.map(r => r.count), [1, 1])
+  const oc = foldFeedEvents([
+    { type: 'Done', tool_name: 'Read', ts: 3, _src: 'oc' },
+    { type: 'Done', tool_name: 'Read', ts: 2, _src: 'oc' },
+    { type: 'Done', tool_name: 'Read', ts: 1, _src: 'cc' },
+  ] as (TraceEvent & { _src: string })[])
+  assert.deepEqual(oc.map(r => r.count), [2, 1])
 })
 
 test('S8 error detection ignores a passing "0 failed" summary', () => {
@@ -54,6 +60,8 @@ test('S8 error detection ignores a passing "0 failed" summary', () => {
   assert.equal(isErrorEvent(ev('Bash', 1, 's1', { tool_output: '2 failed' })), true)
   assert.equal(isErrorEvent(ev('Read', 1, 's1', { tool_output: 'ENOENT: no such file' })), true)
   assert.equal(isErrorEvent(ev('Read', 1)), false)
+  // Claude Code rows from /api/session-events carry the output as tool_response.
+  assert.equal(isErrorEvent(ev('Bash', 1, 's1', { tool_response: 'error: TS2322' })), true)
 })
 
 test('S8 summarizes a JSON tool input to its main field so the line stays readable', () => {

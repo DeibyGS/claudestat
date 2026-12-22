@@ -30,11 +30,11 @@ export function LiveEventFeed({ events, projects, limit = 40 }: Props) {
       <div className="cs-card-b flush cs-feed">
         {rows.length === 0 ? (
           <div className="cs-slist-empty" style={{ padding: '10px 14px' }}>No recent activity</div>
-        ) : rows.map(({ event: e, count, inputs, duration_ms, error }) => {
+        ) : rows.map(({ event: e, count, inputs, duration_ms, error }, i) => {
           const { ns, tool } = shortenToolName(e.tool_name ?? '')
           const project = basename(e.cwd ?? (e.session_id ? projects?.get(e.session_id) : null))
           return (
-            <div className={`cs-ev${error ? ' err' : ''}`} key={`${e._src}-${e.session_id ?? ''}-${e.ts}-${e.tool_name}`} title={e.tool_name}>
+            <div className={`cs-ev${error ? ' err' : ''}`} key={`${e._src}-${e.session_id ?? ''}-${e.ts}-${e.tool_name}-${i}`} title={e.tool_name}>
               <span className="ts">{fmtTime(e.ts)}</span>
               <span className={`cs-src ${e._src}`}>{e._src.toUpperCase()}</span>
               <span className="tool">

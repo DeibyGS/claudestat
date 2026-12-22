@@ -245,21 +245,15 @@ function startAlertPolling() {
     persistAlertState()
   }
 
-  // Refresh API quota data every 5 minutes for accurate weekly alerts
-  const API_REFRESH_MS = 5 * 60_000
-  let lastApiRefresh = 0
-
   alertInterval = setInterval(() => {
     try {
+      // Every tick: refreshFromApi throttles itself via the shared disk cache
+      // (API_FETCH_MIN_AGE_MS). Runs before the alerts switch — the dashboard's
+      // quota strip needs fresh API values even with alerts disabled.
+      refreshFromApi().catch(() => {}) // silent — errors logged inside refreshFromApi
+
       const cfg  = readConfig()
       if (!cfg.alertsEnabled) return
-
-      // Refresh API cache periodically for accurate weekly quota data
-      const now = Date.now()
-      if (now - lastApiRefresh >= API_REFRESH_MS) {
-        lastApiRefresh = now
-        refreshFromApi().catch(() => {}) // silent — errors logged inside refreshFromApi
-      }
 
       const data = computeQuota(cfg.plan ?? undefined)
       const resetMins = Math.ceil(data.cycleResetMs / 60_000)
@@ -572,7 +566,7 @@ export function startDaemon() {
     // Polling de alertas de rate limit cada 60s
     startAlertPolling()
 
-    // Initial API quota refresh + periodic every 5 minutes (inside alert polling)
+    // Initial API quota refresh; alert polling keeps it fresh every tick
     refreshFromApi().catch(() => {})
   })
 

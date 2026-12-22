@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { refreshFromApi, computeQuota, invalidateQuotaCache, exceedsPromptLimit } from '../src/quota-tracker'
+import { refreshFromApi, computeQuota, invalidateQuotaCache, exceedsPromptLimit, apiFetchDue, apiCacheValid, API_FETCH_MIN_AGE_MS, API_CACHE_TTL_MS } from '../src/quota-tracker'
 import { subscriptionTypeToPlan } from '../src/claude-auth'
 
 // refreshFromApi() se integra con el keychain y la red — en entorno de test
@@ -72,5 +72,25 @@ describe('S8 — plans without a local prompt limit', () => {
     const { validateConfig } = require('../src/config')
     assert.equal(validateConfig({ plan: 'team' }), null)
     assert.equal(validateConfig({ plan: 'enterprise' }), null)
+  })
+})
+
+// ─── API cache refresh cadence ────────────────────────────────────────────────
+
+describe('API cache cadence', () => {
+  test('a cache near the old 5-min boundary is due for refetch and still valid one tick later', () => {
+    // Regression: refetch window == validity TTL, so a 4:59.7-old cache was skipped
+    // as "fresh" and expired before the next tick → bogus local estimate shown.
+    const age = 5 * 60_000 - 300
+    assert.equal(apiFetchDue(age), true)
+    assert.equal(apiCacheValid(age), true)
+  })
+
+  test('refetch is throttled for a just-written cache', () => {
+    assert.equal(apiFetchDue(30_000), false)
+  })
+
+  test('refetch threshold + one 60s daemon tick stays inside the validity window', () => {
+    assert.ok(API_FETCH_MIN_AGE_MS + 60_000 < API_CACHE_TTL_MS)
   })
 })

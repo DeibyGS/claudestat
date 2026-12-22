@@ -551,14 +551,17 @@ export default function App() {
         activeTab={activeTab} onTabChange={setActiveTab}
         connStatus={connStatus}
         liveCount={activeSources.length}
+        onOpenConfig={() => setConfigOpen(true)}
       />
       <div className="cs-main">
-      <Header
-        state={state} connStatus={connStatus}
-        activeProject={activeProject}
-        onOpenConfig={() => setConfigOpen(true)}
-        activeSources={activeSources}
-      />
+      {/* Live has its own FocusHeader; the top bar stays for the other views (S11) */}
+      {activeTab !== 'live' && (
+        <Header
+          state={state} connStatus={connStatus}
+          activeProject={activeProject}
+          activeSources={activeSources}
+        />
+      )}
       <QuotaStrip quota={quota} />
       {configOpen && <ConfigPanel onClose={() => setConfigOpen(false)} />}
 

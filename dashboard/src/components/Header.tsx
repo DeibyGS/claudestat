@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { FolderOpen, Zap, Settings2, Wrench } from 'lucide-react'
+import { FolderOpen, Zap, Wrench } from 'lucide-react'
 import type { AppState, TraceEvent, ActiveSource } from '../types'
 import { modelStyle } from '../lib/modelLabel'
 import { Tip } from './Tip'
@@ -23,7 +23,6 @@ interface Props {
   state:          AppState
   connStatus:     'idle' | 'connected' | 'error'
   activeProject:  string | null
-  onOpenConfig:   () => void
   activeSources?: ActiveSource[]
 }
 
@@ -182,7 +181,7 @@ function ContextBadge({ remaining, contextPct, color }: { remaining: number; con
 
 // Tip re-exported from shared component — see Tip.tsx
 
-export function Header({ activeSources: as, state, connStatus, activeProject, onOpenConfig }: Props) {
+export function Header({ activeSources: as, state, connStatus, activeProject }: Props) {
   const connected = connStatus === 'connected'
   const { sessionId, cost, startedAt } = state
 
@@ -355,22 +354,6 @@ export function Header({ activeSources: as, state, connStatus, activeProject, on
           </span>
         )}
 
-        {/* Settings button */}
-        <button
-          onClick={onOpenConfig}
-          title="Settings"
-          style={{
-            display: 'flex', alignItems: 'center',
-            background: 'none', border: '1px solid transparent',
-            borderRadius: 5, padding: '3px 6px',
-            cursor: 'pointer', color: '#6e7681',
-            transition: 'color 0.15s, border-color 0.15s',
-          }}
-          onMouseEnter={e => { e.currentTarget.style.color = '#e6edf3'; e.currentTarget.style.borderColor = '#30363d' }}
-          onMouseLeave={e => { e.currentTarget.style.color = '#6e7681'; e.currentTarget.style.borderColor = 'transparent' }}
-        >
-          <Settings2 size={14} />
-        </button>
 
       </div>
     </div>

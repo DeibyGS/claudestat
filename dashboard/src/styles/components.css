@@ -1,0 +1,279 @@
+/* ClaudeStat components — one stylesheet, every value from tokens.css.
+   Class prefix `cs-`. The dashboard loads this exact file. */
+
+/* ── Base ─────────────────────────────────────────────────────────────── */
+body { margin: 0; background: var(--ground); color: var(--text); font: 13px/19px var(--font-sans); -webkit-font-smoothing: antialiased }
+.cs-mono, .cs-num { font-family: var(--font-mono) }
+.cs-num { font-variant-numeric: tabular-nums }
+.cs-label { font: 500 10.5px/14px var(--font-sans); text-transform: uppercase; letter-spacing: .08em; color: var(--faint); margin: 0 }
+:where(button, a, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm) }
+.cs-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap }
+
+/* ── App shell: sidebar + main column ─────────────────────────────────── */
+.cs-app { display: grid; grid-template-columns: 224px minmax(0, 1fr); height: 100vh; overflow: hidden; background: var(--ground) }
+.cs-sidebar { display: flex; flex-direction: column; gap: 6px; padding: 16px 12px 12px; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto }
+.cs-brand { display: flex; align-items: center; gap: var(--space-2); padding: 4px 8px 14px; font-weight: 600; color: var(--text) }
+.cs-brand small { margin-left: auto; font: 500 11px var(--font-mono); color: var(--faint) }
+.cs-conn { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint) }
+.cs-conn.ok   { background: var(--ok);   box-shadow: 0 0 0 3px var(--ok-soft) }
+.cs-conn.down { background: var(--crit); box-shadow: 0 0 0 3px var(--crit-soft) }
+.cs-nav-group { padding: 14px 6px 2px }
+.cs-nav-group:first-of-type { padding-top: 0 }
+.cs-nav { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); box-shadow: var(--shadow-raise); color: var(--muted); font: 500 14px/20px var(--font-sans); text-align: left; cursor: pointer; transition: border-color .12s, background .12s }
+.cs-nav svg { width: 20px; height: 20px; flex: none }
+.cs-nav:hover { border-color: var(--line-2); background: var(--panel-2); color: var(--text) }
+.cs-nav[aria-current="page"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: var(--shadow-raise-active); color: var(--accent); font-weight: 600 }
+.cs-count { margin-left: auto; min-width: 22px; padding: 1px 7px; border-radius: var(--radius-pill); background: var(--panel-2); color: var(--muted); font: 600 11px/16px var(--font-mono); text-align: center }
+.cs-nav[aria-current="page"] .cs-count { background: var(--accent); color: var(--on-accent) }
+.cs-side-foot { margin-top: auto; padding: 10px 9px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--space-2); font-size: 12px; color: var(--faint) }
+.cs-main { min-width: 0; display: flex; flex-direction: column; overflow: hidden }
+.cs-view { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-4) var(--space-5) var(--space-6) }
+
+/* ── Segmented control (theme toggle, Session/Flow tabs) ──────────────── */
+.cs-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--radius-md); background: var(--panel-2) }
+.cs-seg button { border: 0; background: none; padding: 3px 9px; border-radius: var(--radius-sm); color: var(--muted); font: 500 12px/16px var(--font-sans); cursor: pointer }
+.cs-seg button:hover { color: var(--text) }
+.cs-seg button[aria-pressed="true"] { background: var(--panel); color: var(--text); box-shadow: 0 0 0 1px var(--line) }
+
+/* ── Quota strip: pinned on every view ────────────────────────────────── */
+.cs-quota { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; padding: 10px var(--space-5); background: var(--panel); border-bottom: 1px solid var(--line); flex: none }
+.cs-plan { padding: 2px 7px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); font: 600 11px var(--font-mono); color: var(--muted) }
+.cs-q { display: flex; flex-direction: column; gap: 4px; min-width: 150px }
+.cs-q.wide { flex: 1.4; min-width: 200px }
+.cs-q-top { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--muted) }
+.cs-q-top b { font: 600 12px var(--font-mono); color: var(--text) }
+.cs-q-note { margin-left: auto; display: flex; gap: 6px; align-items: center; padding: 5px 10px; border-radius: var(--radius-md); background: var(--warn-soft); color: var(--warn); font-size: 12px }
+.cs-q-note.crit { background: var(--crit-soft); color: var(--crit) }
+
+/* ── Meter: a value against a limit ───────────────────────────────────── */
+.cs-meter { position: relative; height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden }
+.cs-meter.thin { height: 4px }
+.cs-meter > i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--accent) }
+.cs-meter > i.warn { background: var(--warn) }
+.cs-meter > i.crit { background: var(--crit) }
+.cs-meter > i.muted { background: var(--muted) }
+.cs-meter > i.proj { background: repeating-linear-gradient(90deg, var(--warn) 0 3px, transparent 3px 6px); opacity: .7 }
+
+/* ── Badges, chips, state pills ───────────────────────────────────────── */
+.cs-src { display: inline-block; padding: 1px 5px; border-radius: var(--radius-sm); font: 600 10px/14px var(--font-mono); color: var(--panel); flex: none }
+.cs-src.cc { background: var(--cc) } .cs-src.oc { background: var(--oc) } .cs-src.sub { background: var(--sub) }
+.cs-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); font: 500 12px/16px var(--font-mono); color: var(--muted); white-space: nowrap }
+.cs-state { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: var(--radius-pill); font: 500 12px/16px var(--font-sans); white-space: nowrap }
+.cs-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor }
+.cs-state.working { color: var(--ok);   background: var(--ok-soft) }
+.cs-state.waiting { color: var(--warn); background: var(--warn-soft) }
+.cs-state.idle    { color: var(--muted); background: var(--panel-2) }
+.cs-state.working::before { animation: cs-pulse 1.4s ease-in-out infinite }
+.cs-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint) }
+.cs-dot.working { background: var(--ok) } .cs-dot.waiting { background: var(--warn) } .cs-dot.idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--faint) }
+@keyframes cs-pulse { 50% { opacity: .3 } }
+
+/* ── Session list: live sessions first, recent ones folded ────────────── */
+.cs-slist { display: flex; flex-direction: column; gap: var(--space-4); width: 248px; flex: none; padding: var(--space-4) var(--space-3); background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto }
+.cs-sgroup { display: flex; flex-direction: column; gap: 2px }
+.cs-sgroup > .cs-label, .cs-sgroup > summary { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 6px }
+.cs-sgroup > summary { cursor: pointer; list-style: none }
+.cs-sgroup > summary::-webkit-details-marker { display: none }
+.cs-sgroup > summary::after { content: "›"; color: var(--faint); font-size: 14px; transition: transform .15s }
+.cs-sgroup[open] > summary::after { transform: rotate(90deg) }
+.cs-srow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 3px 8px; width: 100%; padding: 8px; border: 0; border-radius: var(--radius-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; position: relative }
+.cs-srow:hover { background: var(--panel-2) }
+.cs-srow[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent) }
+.cs-srow .cs-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--text) }
+.cs-srow .cs-meta { grid-column: 2 / -1; display: flex; align-items: center; gap: var(--space-2); font: 11.5px/16px var(--font-mono); color: var(--muted) }
+.cs-srow .cs-meta .cs-meter { flex: 1 }
+.cs-srow .cs-alert-mark { color: var(--warn) }
+.cs-srow.child { margin-left: 18px; width: calc(100% - 18px); padding-block: 6px }
+.cs-srow.child::before { content: ""; position: absolute; left: -10px; top: -2px; bottom: 50%; width: 8px; border-left: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); border-bottom-left-radius: var(--radius-sm) }
+.cs-srow.idle .cs-name, .cs-srow.idle .cs-meta { color: var(--muted) }
+.cs-srow.idle .cs-src { opacity: .75 }
+.cs-ago { font: 11px var(--font-mono); color: var(--faint); white-space: nowrap }
+.cs-slist-empty { padding: 4px 8px; font-size: 12px; color: var(--faint) }
+
+/* ── Focus header ─────────────────────────────────────────────────────── */
+.cs-fhead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px }
+.cs-fhead h1 { margin: 0; font: 600 19px/24px var(--font-sans); letter-spacing: -.01em }
+.cs-fhead .cs-spacer { flex: 1 }
+
+/* ── KPI tiles: the four numbers a session is judged by ───────────────── */
+.cs-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3) }
+.cs-kpi { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 14px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-raise); transition: border-color .12s }
+.cs-kpi:hover { border-color: var(--line-2) }
+.cs-kpi .h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; line-height: 18px; color: var(--muted) }
+.cs-kpi .h svg { width: 14px; height: 14px; flex: none; color: var(--faint) }
+.cs-tag { margin-left: auto; padding: 0 8px; border-radius: var(--radius-pill); background: var(--panel-2); color: var(--muted); font: 500 11px/18px var(--font-sans); white-space: nowrap }
+.cs-tag.ok { background: var(--ok-soft); color: var(--ok) }
+.cs-tag.warn { background: var(--warn-soft); color: var(--warn) }
+.cs-tag.crit { background: var(--crit-soft); color: var(--crit) }
+.cs-kpi .v { font: 600 26px/32px var(--font-mono); letter-spacing: -.02em; color: var(--text) }
+.cs-kpi .v small { margin-left: 2px; font-size: 14px; font-weight: 500; color: var(--muted) }
+.cs-kpi .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; font-size: 12px; line-height: 16px; color: var(--faint) }
+.cs-kpi .row svg { flex: none }
+.cs-kpi.warn .v { color: var(--warn) }
+.cs-kpi.crit .v { color: var(--crit) }
+.cs-delta { font: 600 12px/16px var(--font-mono); white-space: nowrap }
+.cs-delta.bad { color: var(--warn) } .cs-delta.good { color: var(--ok) } .cs-delta.flat { color: var(--muted) }
+/* Threshold ticks cut into a meter with the surface colour (75% / 90%) */
+.cs-meter .tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--panel); z-index: 1 }
+
+/* Secondary metrics: one joined band, quieter than the KPI tiles (no shadow) */
+.cs-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden }
+.cs-metric { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 14px 12px; background: var(--panel) }
+.cs-metric .h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; line-height: 18px; color: var(--muted) }
+.cs-metric .h svg { width: 14px; height: 14px; flex: none; color: var(--faint) }
+.cs-metric .h .r { margin-left: auto; font: 11px var(--font-mono); color: var(--faint) }
+.cs-metric .v { font: 600 17px/22px var(--font-mono); color: var(--text); white-space: nowrap }
+.cs-metric .v small { font-size: 12px; font-weight: 500; color: var(--muted) }
+.cs-metric .v .add { color: var(--ok) } .cs-metric .v .del { color: var(--crit) }
+.cs-metric .s { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; font-size: 11.5px; line-height: 16px; color: var(--faint) }
+.cs-metric .s b { font: 500 11.5px var(--font-mono); color: var(--muted) }
+/* Two-part bar with a 2px surface gap (API vs tools, added vs removed, thinking share) */
+.cs-split { display: flex; height: 6px; gap: 2px }
+.cs-split i { display: block; height: 100%; min-width: 2px; border-radius: 2px }
+.cs-split i.track { background: var(--panel-2) }
+.cs-key { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 2px; vertical-align: 0 }
+/* Compaction timeline: session start → now, a tick per compaction */
+.cs-tl { position: relative; height: 12px }
+.cs-tl::before { content: ""; position: absolute; left: 0; right: 0; top: 5px; height: 2px; border-radius: 1px; background: var(--panel-2) }
+.cs-tl i { position: absolute; top: 1px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--sub); box-shadow: 0 0 0 2px var(--panel) }
+.cs-tl i.now { width: 8px; height: 8px; top: 2px; margin-left: -4px; background: var(--accent) }
+
+/* ── Card ─────────────────────────────────────────────────────────────── */
+.cs-card { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg) }
+.cs-card-h { display: flex; align-items: center; gap: var(--space-2); padding: 10px 14px; border-bottom: 1px solid var(--line) }
+.cs-card-h h2 { margin: 0; font: 600 13px/18px var(--font-sans) }
+.cs-card-h .r { margin-left: auto; font-size: 12px; color: var(--faint) }
+.cs-card-b { padding: 12px 14px }
+.cs-card-b.flush { padding: 0 }
+.cs-grid2 { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: var(--space-4); align-items: stretch }
+.cs-stack { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0 }
+
+/* ── Alert (Atención) ─────────────────────────────────────────────────── */
+.cs-alerts { display: flex; flex-direction: column; gap: var(--space-2) }
+.cs-alert { display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px; border-radius: var(--radius-md); font-size: 13px }
+.cs-alert .ic { flex: none; font-weight: 600 }
+.cs-alert p { margin: 0; color: var(--text) }
+.cs-alert b { display: block; font-weight: 600 }
+.cs-alert span.d { color: var(--muted) }
+.cs-alert.warn { background: var(--warn-soft) } .cs-alert.warn .ic, .cs-alert.warn b { color: var(--warn) }
+.cs-alert.crit { background: var(--crit-soft) } .cs-alert.crit .ic, .cs-alert.crit b { color: var(--crit) }
+.cs-alert.ok   { background: var(--ok-soft) }   .cs-alert.ok .ic,   .cs-alert.ok b   { color: var(--ok) }
+
+/* ── Block list + step tree (the heart of the live view) ──────────────── */
+.cs-blocks { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 360px }
+.cs-blist { border-right: 1px solid var(--line); overflow-y: auto; max-height: 520px; padding: 6px }
+.cs-bitem { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 8px; align-items: baseline; width: 100%; padding: 7px 8px; border: 0; border-radius: var(--radius-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer }
+.cs-bitem:hover { background: var(--panel-2) }
+.cs-bitem[aria-pressed="true"] { background: var(--accent-soft) }
+.cs-bitem .n { font: 600 11px var(--font-mono); color: var(--faint) }
+.cs-bitem .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text) }
+.cs-bitem .c { font: 12px var(--font-mono); color: var(--muted) }
+.cs-bitem .m { grid-column: 2 / -1; font-size: 11.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.cs-bitem.running .n { color: var(--ok) }
+.cs-bdetail { min-width: 0; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px }
+.cs-prompt { padding-bottom: 10px; border-bottom: 1px solid var(--line); color: var(--muted) }
+.cs-prompt b { color: var(--text); font-weight: 500 }
+.cs-tree-head, .cs-span { display: grid; grid-template-columns: minmax(0, 1fr) 140px 64px 56px; gap: 10px; align-items: center }
+.cs-tree-head { font: 500 10.5px var(--font-sans); text-transform: uppercase; letter-spacing: .06em; color: var(--faint) }
+.cs-tree-head span:nth-child(n+3) { text-align: right }
+.cs-tree { display: flex; flex-direction: column; font: 12.5px/18px var(--font-mono) }
+.cs-span { padding: 5px 0; border-bottom: 1px solid var(--line) }
+.cs-span:last-child { border-bottom: 0 }
+.cs-span .nm { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap }
+.cs-span .nm b { font-weight: 600; color: var(--text) }
+.cs-span .nm .t { overflow: hidden; text-overflow: ellipsis; color: var(--muted) }
+.cs-span .guide { color: var(--line-2) }
+.cs-span .bar { position: relative; height: 8px; border-radius: 2px; background: var(--panel-2) }
+.cs-span .bar i { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 2px; background: var(--accent); opacity: .8 }
+.cs-span .bar i.agent { background: var(--sub) }
+.cs-span .bar i.run { background: var(--ok); opacity: 1 }
+.cs-span .bar i.err { background: var(--crit); opacity: 1 }
+.cs-span .c, .cs-span .d { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums }
+.cs-span.running .nm b::after { content: " ●"; color: var(--ok) }
+.cs-span.error .nm b { color: var(--crit) }
+
+/* ── Event feed: one line per tool call, repeats folded ───────────────── */
+.cs-feed { font: 12px/18px var(--font-mono); max-height: 300px; overflow-y: auto }
+.cs-ev { display: grid; grid-template-columns: 64px 34px minmax(96px, 168px) minmax(0, 1fr) 48px; gap: 10px; align-items: center; padding: 5px 14px; border-bottom: 1px solid var(--line) }
+.cs-ev:last-child { border-bottom: 0 }
+.cs-ev:hover { background: var(--panel-2) }
+.cs-ev .ts { color: var(--faint) }
+.cs-ev .tool { display: flex; gap: 6px; align-items: baseline; min-width: 0; font-weight: 600; color: var(--text); white-space: nowrap }
+.cs-ev .tool span { overflow: hidden; text-overflow: ellipsis }
+.cs-ev .tool .ns { font-weight: 400; color: var(--faint) }
+.cs-ev .tool .x { flex: none; padding: 0 5px; border-radius: var(--radius-pill); background: var(--panel-2); color: var(--muted); font-size: 10.5px; font-weight: 600 }
+.cs-ev .in { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted) }
+.cs-ev .in .p { color: var(--faint) }
+.cs-ev .du { text-align: right; color: var(--faint) }
+.cs-ev.err .tool > span:first-child { color: var(--crit) }
+.cs-ev.new { animation: cs-flash 1.2s ease-out }
+@keyframes cs-flash { from { background: var(--accent-soft) } to { background: transparent } }
+.cs-feed-day { position: sticky; top: 0; padding: 6px 14px; background: var(--panel); border-bottom: 1px solid var(--line) }
+
+/* ── Charts: block bars + sparkline ───────────────────────────────────── */
+.cs-chart { display: block; width: 100%; overflow: visible }
+.cs-chart .bar { fill: var(--series-other) }
+.cs-chart .bar.cur { fill: var(--accent) }
+.cs-chart .bar:hover { fill: var(--muted) }
+.cs-chart .avg { stroke: var(--faint); stroke-width: 1 }
+.cs-chart .grid { stroke: var(--line); stroke-width: 1 }
+.cs-chart .axis { fill: var(--faint); font: 10px var(--font-mono) }
+.cs-chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round }
+.cs-chart .area { fill: var(--accent); opacity: .1 }
+.cs-chart .end { fill: var(--accent); stroke: var(--panel); stroke-width: 2 }
+.cs-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted) }
+.cs-legend i { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 2px; vertical-align: -1px }
+
+/* ── Data table ───────────────────────────────────────────────────────── */
+.cs-table-wrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg) }
+.cs-table { width: 100%; min-width: 600px; border-collapse: collapse; font-size: 13px }
+.cs-table th { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; font: 500 10.5px var(--font-sans); text-transform: uppercase; letter-spacing: .06em; color: var(--faint) }
+.cs-table td { padding: 9px 12px; border-bottom: 1px solid var(--line) }
+.cs-table tr:last-child td { border-bottom: 0 }
+.cs-table tbody tr:hover td { background: var(--panel-2) }
+.cs-table .n { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums }
+
+/* ── Empty state ──────────────────────────────────────────────────────── */
+.cs-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 40px 16px; text-align: center; color: var(--muted) }
+.cs-empty b { color: var(--text); font-weight: 600 }
+.cs-empty code { padding: 1px 6px; border-radius: var(--radius-sm); background: var(--panel-2); font: 12px var(--font-mono); color: var(--text) }
+
+/* ── Responsive ───────────────────────────────────────────────────────── */
+@media (max-width: 1100px) {
+  .cs-grid2 { grid-template-columns: minmax(0, 1fr) }
+}
+@media (max-width: 900px) {
+  .cs-app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) }
+  .cs-sidebar { flex-direction: row; align-items: center; gap: 8px; overflow-x: auto; overflow-y: hidden; padding: 8px 16px; border-right: 0; border-bottom: 1px solid var(--line) }
+  .cs-brand { padding: 4px 10px 4px 0 }
+  .cs-brand small, .cs-nav-group, .cs-side-foot { display: none }
+  .cs-nav { width: auto; min-width: 44px; justify-content: center; flex: none; padding: 0 11px }
+  .cs-nav .lbl { display: none }
+  .cs-nav[aria-current="page"] .lbl { display: inline }
+  .cs-quota { padding: 8px 16px; gap: 8px 16px }
+  .cs-q-note { margin-left: 0 }
+  .cs-view { padding: var(--space-3) var(--space-4) var(--space-6) }
+  .cs-slist { width: auto; flex-direction: row; gap: var(--space-2); padding: var(--space-2) var(--space-4); border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden }
+  .cs-sgroup { flex-direction: row; align-items: stretch }
+  .cs-sgroup > .cs-label { display: none }
+  .cs-sgroup > summary { align-self: center; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius-md); white-space: nowrap }
+  .cs-sgroup > summary::after { display: none }
+  .cs-srow, .cs-srow.child { width: 200px; flex: none; margin-left: 0; border: 1px solid var(--line) }
+  .cs-srow.child::before { display: none }
+  .cs-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .cs-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .cs-metric:last-child { grid-column: 1 / -1 }
+  .cs-blocks { grid-template-columns: minmax(0, 1fr); min-height: 0 }
+  .cs-blist { display: flex; gap: 4px; max-height: none; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line) }
+  .cs-bitem { width: 160px; flex: none }
+}
+@media (max-width: 560px) {
+  .cs-tree-head, .cs-span { grid-template-columns: minmax(0, 1fr) 56px 48px }
+  .cs-span .bar, .cs-tree-head span:nth-child(2) { display: none }
+  .cs-ev { grid-template-columns: 56px 30px minmax(0, 1fr) 44px; padding-inline: 12px }
+  .cs-ev .in { display: none }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cs-state.working::before, .cs-ev.new { animation: none }
+  .cs-sgroup > summary::after, .cs-nav, .cs-kpi { transition: none }
+}

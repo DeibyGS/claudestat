@@ -243,6 +243,9 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
     );
     CREATE INDEX IF NOT EXISTS idx_compactions_session ON compactions(session_id);
   ` },
+  // live-polish S7: JSON array of paths edited by successful Edit/MultiEdit/Write;
+  // NULL when the source has no patch data (OpenCode).
+  { version: 34, sql: `ALTER TABLE assistant_turns ADD COLUMN files_touched TEXT` },
 ]
 
 function runMigrations() {
@@ -323,6 +326,8 @@ export interface AssistantTurnRow {
   tool_ms?: number
   /** S4: ceil(chars/4) of non-empty `thinking` blocks; undefined when none/redacted (render "—"). */
   thinking_tokens_est?: number
+  /** live-polish S7: paths of successful Edit/MultiEdit/Write; undefined when the source has no patch data (OC). */
+  files_touched?: string[]
 }
 
 export interface CompactionRow {
@@ -945,7 +950,7 @@ const stmts = {
     SELECT turn_index, ts, text_preview, tool_calls, error_count, output_chars, context_used,
            model, effort, stop_reason, stop_sequence,
            cost_usd, input_tokens, output_tokens, cache_read, cache_creation, priced,
-           lines_added, lines_removed, api_ms, tool_ms, thinking_tokens_est
+           lines_added, lines_removed, api_ms, tool_ms, thinking_tokens_est, files_touched
     FROM assistant_turns WHERE session_id = ? ORDER BY turn_index ASC
   `),
 
@@ -1452,9 +1457,9 @@ export const dbOps = {
         session_id, turn_index, ts, text_preview, tool_calls, error_count, output_chars, context_used,
         model, effort, stop_reason, stop_sequence,
         cost_usd, input_tokens, output_tokens, cache_read, cache_creation, priced,
-        lines_added, lines_removed, api_ms, tool_ms, thinking_tokens_est
+        lines_added, lines_removed, api_ms, tool_ms, thinking_tokens_est, files_touched
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     for (const t of turns) {
       insert.run(
@@ -1463,6 +1468,7 @@ export const dbOps = {
         t.model ?? null, t.effort ?? null, t.stop_reason ?? null, t.stop_sequence ?? null,
         t.cost_usd ?? null, t.input_tokens ?? null, t.output_tokens ?? null, t.cache_read ?? null, t.cache_creation ?? null,
         t.priced ? 1 : 0, t.lines_added ?? null, t.lines_removed ?? null, t.api_ms ?? 0, t.tool_ms ?? 0, t.thinking_tokens_est ?? null,
+        t.files_touched ? JSON.stringify(t.files_touched) : null,
       )
     }
   },
@@ -1492,6 +1498,7 @@ export const dbOps = {
       api_ms:        r.api_ms ?? 0,
       tool_ms:       r.tool_ms ?? 0,
       thinking_tokens_est: r.thinking_tokens_est ?? undefined,
+      files_touched: r.files_touched ? JSON.parse(r.files_touched) : undefined,
     }))
   },
 

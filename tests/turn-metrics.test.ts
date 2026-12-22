@@ -74,6 +74,8 @@ describe('extractSemanticData — S2 lines changed per turn', () => {
     assert.equal(r!.turns.length, 1)
     assert.equal(r!.turns[0].lines_added, 2 + 3 + 3)
     assert.equal(r!.turns[0].lines_removed, 1)
+    // S7 — failed Edit on d.ts is not a touched file
+    assert.deepEqual(r!.turns[0].files_touched, ['a.ts', 'b.ts', 'c.ts'])
   })
 })
 

@@ -264,6 +264,8 @@ export interface AssistantTurn {
   tool_ms: number
   // S4 — ceil(chars/4); undefined when no non-empty thinking block.
   thinking_tokens_est?: number
+  // live-polish S7 — distinct paths of successful Edit/MultiEdit/Write in this turn.
+  files_touched: string[]
   /** Internal accumulator for S4; cleared once the turn is finalized. */
   thinkingChars?: number
 }
@@ -315,9 +317,9 @@ export async function findJSONLForSession(sessionId: string): Promise<string | n
 /** Extract text/tool_use/thinking info from a message content array (any shape). */
 function collectBlocks(content: unknown): {
   outputChars: number; textParts: string[]; toolCalls: string[]
-  toolUses: { id: string; name: string }[]; thinkingChars: number
+  toolUses: { id: string; name: string; path?: string }[]; thinkingChars: number
 } {
-  const out = { outputChars: 0, textParts: [] as string[], toolCalls: [] as string[], toolUses: [] as { id: string; name: string }[], thinkingChars: 0 }
+  const out = { outputChars: 0, textParts: [] as string[], toolCalls: [] as string[], toolUses: [] as { id: string; name: string; path?: string }[], thinkingChars: 0 }
   if (!Array.isArray(content)) return out
   for (const block of content as any[]) {
     if (block?.type === 'text' && typeof block.text === 'string') {
@@ -325,7 +327,8 @@ function collectBlocks(content: unknown): {
       out.textParts.push(block.text)
     } else if (block?.type === 'tool_use' && typeof block.name === 'string') {
       out.toolCalls.push(block.name)
-      if (typeof block.id === 'string') out.toolUses.push({ id: block.id, name: block.name })
+      const path = typeof block.input?.file_path === 'string' ? block.input.file_path : undefined
+      if (typeof block.id === 'string') out.toolUses.push({ id: block.id, name: block.name, path })
     } else if (block?.type === 'thinking' && typeof block.thinking === 'string') {
       out.thinkingChars += block.thinking.length
     }
@@ -350,7 +353,7 @@ export async function extractSemanticData(filePath: string): Promise<SemanticDat
     // S3 — ts of the most recent user/tool_result line, for the next turn's api_ms.
     let lastUserTs: number | undefined
     // S3/S2 — tool_use id -> { its own line ts, tool name, owning turn } until its tool_result arrives.
-    const pendingToolUses = new Map<string, { ts: number; name: string; turn: AssistantTurn }>()
+    const pendingToolUses = new Map<string, { ts: number; name: string; path?: string; turn: AssistantTurn }>()
 
     for (const raw of content.split('\n')) {
       const line = raw.trim()
@@ -375,7 +378,7 @@ export async function extractSemanticData(filePath: string): Promise<SemanticDat
             pendingTurn.tool_calls.push(...toolCalls)
             pendingTurn.thinkingChars = (pendingTurn.thinkingChars ?? 0) + thinkingChars
             if (lineTs !== undefined) {
-              for (const tu of toolUses) pendingToolUses.set(tu.id, { ts: lineTs, name: tu.name, turn: pendingTurn })
+              for (const tu of toolUses) pendingToolUses.set(tu.id, { ts: lineTs, name: tu.name, path: tu.path, turn: pendingTurn })
             }
             continue
           }
@@ -432,12 +435,12 @@ export async function extractSemanticData(filePath: string): Promise<SemanticDat
             cost_usd, priced,
             input_tokens: usage?.input_tokens, output_tokens: usage?.output_tokens,
             cache_read: usage?.cache_read_input_tokens, cache_creation: usage?.cache_creation_input_tokens,
-            lines_added: 0, lines_removed: 0,
+            lines_added: 0, lines_removed: 0, files_touched: [],
             api_ms: apiMs, tool_ms: 0,
             thinkingChars,
           }
           if (lineTs !== undefined) {
-            for (const tu of toolUses) pendingToolUses.set(tu.id, { ts: lineTs, name: tu.name, turn: pendingTurn })
+            for (const tu of toolUses) pendingToolUses.set(tu.id, { ts: lineTs, name: tu.name, path: tu.path, turn: pendingTurn })
           }
         } else if (obj.type === 'human' || obj.type === 'user') {
           const msgContent = obj.message?.content
@@ -465,6 +468,7 @@ export async function extractSemanticData(filePath: string): Promise<SemanticDat
                   const { added, removed } = linesFromToolResult(obj.toolUseResult)
                   pending.turn.lines_added   += added
                   pending.turn.lines_removed += removed
+                  if (pending.path && !pending.turn.files_touched.includes(pending.path)) pending.turn.files_touched.push(pending.path)
                 }
                 pendingToolUses.delete(toolUseId)
               }

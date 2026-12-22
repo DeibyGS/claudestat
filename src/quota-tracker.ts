@@ -19,7 +19,7 @@ import fs   from 'fs'
 import path from 'path'
 import { readClaudeAuth, subscriptionTypeToPlan, getOAuthAccessToken } from './claude-auth'
 import { getClaudeDir, getClaudestatDir } from './paths'
-import { DEFAULT_MODEL } from './pricing'
+import { DEFAULT_MODEL, pricingForUsage, costFromPricing } from './pricing'
 import { isDuplicateMessageId } from './jsonl'
 
 // ─── Planes y límites ─────────────────────────────────────────────────────────
@@ -71,12 +71,20 @@ export interface QuotaData {
   weeklyLimitSonnet:  number
   weeklyLimitOpus:    number
   weeklyPctAll:       number    // % combinado Sonnet+Opus (coincide con claude.ai "Todos los modelos")
+  /** Top models of the week by estimated cost share (cache included), desc. */
+  weeklyModels:       WeeklyModelShare[]
   // Burn rate
   burnRateTokensPerMin: number  // tokens/min en los últimos 30 min (0 si sin actividad)
   // Plan
   detectedPlan: ClaudePlan
   planSource:   'config' | 'keychain' | 'inferred'  // origen del plan
   computedAt:   number
+}
+
+export interface WeeklyModelShare {
+  model:   string   // raw model ID — the dashboard turns it into a label
+  costUsd: number
+  share:   number   // whole % of the week's estimated cost
 }
 
 // ─── Helpers de ventanas temporales ──────────────────────────────────────────
@@ -104,6 +112,8 @@ interface ParsedEntry {
   model?:       string
   inputTokens?:  number
   outputTokens?: number
+  cacheReadTokens?:   number
+  cacheCreateTokens?: number
 }
 
 // ─── Parser de un archivo JSONL ───────────────────────────────────────────────
@@ -155,6 +165,8 @@ function parseJSONLFile(filePath: string): ParsedEntry[] {
           model,
           inputTokens:  usage?.input_tokens  ?? 0,
           outputTokens: usage?.output_tokens ?? 0,
+          cacheReadTokens:   usage?.cache_read_input_tokens     ?? 0,
+          cacheCreateTokens: usage?.cache_creation_input_tokens ?? 0,
         })
       }
     } catch {
@@ -162,6 +174,34 @@ function parseJSONLFile(filePath: string): ParsedEntry[] {
     }
   }
   return entries
+}
+
+// ─── Share semanal por modelo ────────────────────────────────────────────────
+
+/**
+ * Top models since `weekStart`, weighted by estimated cost (cache included).
+ * Cost tracks quota consumption better than raw tokens: an Opus token burns
+ * more of the plan than a Haiku one. Unpriced models (cost 0) are left out.
+ */
+export function weeklyModelShares(entries: ParsedEntry[], weekStart: number, top = 3): WeeklyModelShare[] {
+  const costByModel = new Map<string, number>()
+  for (const e of entries) {
+    if (e.type !== 'assistant' || e.ts < weekStart || !e.model) continue
+    const usage = {
+      input_tokens:                e.inputTokens       ?? 0,
+      output_tokens:               e.outputTokens      ?? 0,
+      cache_read_input_tokens:     e.cacheReadTokens   ?? 0,
+      cache_creation_input_tokens: e.cacheCreateTokens ?? 0,
+    }
+    const cost = costFromPricing(pricingForUsage(e.model, usage), usage)
+    if (cost > 0) costByModel.set(e.model, (costByModel.get(e.model) ?? 0) + cost)
+  }
+  const total = [...costByModel.values()].reduce((a, b) => a + b, 0)
+  if (total === 0) return []
+  return [...costByModel.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, top)
+    .map(([model, costUsd]) => ({ model, costUsd, share: Math.round(costUsd / total * 100) }))
 }
 
 // ─── Detección automática de plan ────────────────────────────────────────────
@@ -434,6 +474,7 @@ export function computeQuota(forcePlan?: ClaudePlan): QuotaData {
     weeklyLimitSonnet: limits.weeklyHoursSonnet,
     weeklyLimitOpus:   limits.weeklyHoursOpus,
     weeklyPctAll:      resolvedWeeklyPctAll,
+    weeklyModels:      weeklyModelShares(entries, weekStart),
     burnRateTokensPerMin,
     detectedPlan:      plan,
     planSource,

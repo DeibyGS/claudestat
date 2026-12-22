@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 // We test only the pure exported functions: invalidateQuotaCache is a side-effect util.
 // The PLAN_LIMITS constants and detectPlan logic are exercised indirectly via computeQuota
 // but are not individually exported — we document that limitation here.
-import { invalidateQuotaCache } from '../src/quota-tracker'
+import { invalidateQuotaCache, weeklyModelShares } from '../src/quota-tracker'
 import { validateConfig, getWarnLevel } from '../src/config'
 
 // ─── Plan limit values (tested via config + known constants) ──────────────────
@@ -162,5 +162,49 @@ describe('invalidateQuotaCache', () => {
       invalidateQuotaCache()
       invalidateQuotaCache()
     })
+  })
+})
+
+// ─── Weekly model shares (cost-weighted) ──────────────────────────────────────
+
+describe('weeklyModelShares', () => {
+  const WEEK = 1_000_000
+  const opus   = { ts: WEEK + 1, type: 'assistant' as const, model: 'claude-opus-4-7',   inputTokens: 0, outputTokens: 1_000_000 }
+  const sonnet = { ts: WEEK + 2, type: 'assistant' as const, model: 'claude-sonnet-4-6', inputTokens: 0, outputTokens: 1_000_000 }
+
+  test('shares are weighted by cost, sorted desc, rounded to whole %', () => {
+    const shares = weeklyModelShares([opus, sonnet], WEEK)
+    assert.deepEqual(shares.map(s => s.model), ['claude-opus-4-7', 'claude-sonnet-4-6'])
+    // Opus output costs more per token than Sonnet → bigger share for equal tokens
+    assert.ok(shares[0].share > shares[1].share)
+    // Whole-% rounding may drift by 1 (62.5 + 37.5 → 63 + 38)
+    assert.ok(Math.abs(shares[0].share + shares[1].share - 100) <= 1)
+  })
+
+  test('cache tokens count toward cost', () => {
+    const cached = { ...sonnet, outputTokens: 0, cacheReadTokens: 10_000_000 }
+    const [s] = weeklyModelShares([cached], WEEK)
+    assert.ok(s.costUsd > 0)
+    assert.equal(s.share, 100)
+  })
+
+  test('ignores entries before weekStart, human entries and unpriced models', () => {
+    const shares = weeklyModelShares([
+      { ...opus, ts: WEEK - 1 },
+      { ts: WEEK + 5, type: 'human' as const },
+      { ...sonnet, model: '<synthetic>' },
+      sonnet,
+    ], WEEK)
+    assert.deepEqual(shares.map(s => s.model), ['claude-sonnet-4-6'])
+  })
+
+  test('returns at most `top` models', () => {
+    const haiku = { ...sonnet, model: 'claude-haiku-4-5' }
+    const fable = { ...sonnet, model: 'claude-fable-5-1' }
+    assert.equal(weeklyModelShares([opus, sonnet, haiku, fable], WEEK, 3).length, 3)
+  })
+
+  test('no activity → empty list', () => {
+    assert.deepEqual(weeklyModelShares([], WEEK), [])
   })
 })

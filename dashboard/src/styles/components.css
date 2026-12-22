@@ -36,13 +36,25 @@ body { margin: 0; background: var(--ground); color: var(--text); font: 13px/19px
 .cs-seg button[aria-pressed="true"] { background: var(--panel); color: var(--text); box-shadow: 0 0 0 1px var(--line) }
 
 /* ── Quota strip: pinned on every view ────────────────────────────────── */
-.cs-quota { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; padding: 10px var(--space-5); background: var(--panel); border-bottom: 1px solid var(--line); flex: none }
+.cs-quota {
+  display: grid; align-items: center; gap: 8px 24px; padding: 10px var(--space-5);
+  grid-template-columns: auto minmax(200px, 1.4fr) minmax(140px, 1fr) minmax(220px, 1.3fr) auto;
+  grid-template-areas: "plan cycle week models rate" "note note note note note";
+  background: var(--panel); border-bottom: 1px solid var(--line); flex: none
+}
+.cs-quota > .cs-plan { grid-area: plan; justify-self: start }
+.cs-q-cycle { grid-area: cycle } .cs-q-week { grid-area: week } .cs-q-models { grid-area: models }
+.cs-q-rate { grid-area: rate; min-width: 0 }
+.cs-quota > .cs-q-note { grid-area: note }
+.cs-q-legend { display: flex; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--faint) }
+.cs-meter.cs-meter-stack { display: flex }
+.cs-meter.cs-meter-stack > i { position: static; flex: none; border-radius: 0 }
 .cs-plan { padding: 2px 7px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); font: 600 11px var(--font-mono); color: var(--muted) }
-.cs-q { display: flex; flex-direction: column; gap: 4px; min-width: 150px }
+.cs-q { display: flex; flex-direction: column; gap: 4px; min-width: 0 }
 .cs-q.wide { flex: 1.4; min-width: 200px }
 .cs-q-top { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--muted) }
 .cs-q-top b { font: 600 12px var(--font-mono); color: var(--text) }
-.cs-q-note { margin-left: auto; display: flex; gap: 6px; align-items: center; padding: 5px 10px; border-radius: var(--radius-md); background: var(--warn-soft); color: var(--warn); font-size: 12px }
+.cs-q-note { justify-self: start; display: flex; gap: 6px; align-items: center; padding: 5px 10px; border-radius: var(--radius-md); background: var(--warn-soft); color: var(--warn); font-size: 12px }
 .cs-q-note.crit { background: var(--crit-soft); color: var(--crit) }
 
 /* ── Meter: a value against a limit ───────────────────────────────────── */
@@ -250,8 +262,13 @@ body { margin: 0; background: var(--ground); color: var(--text); font: 13px/19px
   .cs-nav { width: auto; min-width: 44px; justify-content: center; flex: none; padding: 0 11px }
   .cs-nav .lbl { display: none }
   .cs-nav[aria-current="page"] .lbl { display: inline }
-  .cs-quota { padding: 8px 16px; gap: 8px 16px }
-  .cs-q-note { margin-left: 0 }
+  .cs-quota {
+    padding: 8px 16px; gap: 8px 16px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "plan rate" "cycle week" "models models" "note note"
+  }
+  .cs-q-rate { justify-self: end }
+  .cs-q-note { justify-self: stretch }
   .cs-view { padding: var(--space-3) var(--space-4) var(--space-6) }
   .cs-slist { width: auto; flex-direction: row; gap: var(--space-2); padding: var(--space-2) var(--space-4); border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden }
   .cs-sgroup { flex-direction: row; align-items: stretch }

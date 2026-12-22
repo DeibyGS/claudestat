@@ -299,6 +299,7 @@ export interface QuotaData {
   weeklyLimitSonnet:  number
   weeklyLimitOpus:   number
   weeklyPctAll:       number   // % combinado Sonnet+Opus (coincide con claude.ai "Todos los modelos")
+  weeklyModels?:      { model: string; costUsd: number; share: number }[]  // top models by cost share; absent on older daemons
   burnRateTokensPerMin: number
   detectedPlan:    ClaudePlan
   planSource:      'config' | 'keychain' | 'inferred'

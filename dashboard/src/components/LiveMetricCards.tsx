@@ -1,29 +1,6 @@
-import React, { useEffect, useState } from 'react'
-
-interface TurnMetric {
-  ts: number
-  cost_usd?: number | null
-  priced?: boolean
-}
-
-interface CompactionMetric {
-  ts: number
-  pre_tokens?: number | null
-}
-
-interface TurnTotals {
-  lines_added: number | null
-  lines_removed: number | null
-  api_ms: number | null
-  tool_ms: number | null
-  thinking_tokens_est: number | null
-  compactions: CompactionMetric[]
-}
-
-export interface SessionTurns {
-  turns: TurnMetric[]
-  totals: TurnTotals
-}
+import React from 'react'
+import type { CompactionMetric, SessionTurns, TurnMetric, TurnsSnapshot } from '../lib/useSessionTurns'
+export type { SessionTurns }
 
 const count = (value: number) => value.toLocaleString('en-US')
 const duration = (ms: number) => ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`
@@ -111,29 +88,7 @@ export function MetricCards({ data }: { data?: SessionTurns }) {
   )
 }
 
-export function LiveMetricCards({ sessionId }: { sessionId: string }) {
-  const [snapshot, setSnapshot] = useState<{ sessionId: string; data?: SessionTurns; error: boolean }>()
-
-  useEffect(() => {
-    const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout>
-    async function refresh() {
-      try {
-        const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/turns`, { signal: controller.signal })
-        if (!response.ok) throw new Error('Metrics unavailable')
-        const data: SessionTurns = await response.json()
-        if (!controller.signal.aborted) setSnapshot({ sessionId, data, error: false })
-      } catch {
-        if (!controller.signal.aborted) setSnapshot({ sessionId, error: true })
-      } finally {
-        if (!controller.signal.aborted) timer = setTimeout(refresh, 5000)
-      }
-    }
-    void refresh()
-    return () => { controller.abort(); clearTimeout(timer) }
-  }, [sessionId])
-
-  const current = snapshot?.sessionId === sessionId ? snapshot : undefined
+export function LiveMetricCards({ snapshot: current }: { snapshot: TurnsSnapshot }) {
   return (
     <section className="cs-live-metrics" aria-label="Session metrics" aria-busy={!current}>
       <style>{`

@@ -18,6 +18,9 @@ import { LiveFocusHeader }    from './components/LiveFocusHeader'
 import { LiveMetricCards }    from './components/LiveMetricCards'
 import { AttentionCard }      from './components/AttentionCard'
 import { LiveBlocks }         from './components/LiveBlocks'
+import { LiveKpiBand }        from './components/LiveKpiBand'
+import { useSessionTurns }    from './lib/useSessionTurns'
+import { knownContextWindow } from './lib/pricing'
 import { LiveEventFeed, type FeedEvent } from './components/LiveEventFeed'
 import { fmtTok } from './components/shared'
 import { mergeLiveEvent } from './lib/liveEvents'
@@ -536,6 +539,14 @@ export default function App() {
     ? (ccEvents[0]?.ts ?? selectedSession?.last_seen_ms ?? Date.now())
     : (opencodeEvents[0]?.ts ?? selectedSession?.last_seen_ms ?? Date.now())
 
+  // One /turns poll feeds the KPI tiles and the metrics band (S6, S7)
+  const turnsSnapshot = useSessionTurns(selectedSession?.sessionId)
+  const focusTurns = turnsSnapshot?.data?.turns
+  const sessionBlockCosts = useMemo(
+    () => state.blockCosts.filter(b => !b.sessionId || b.sessionId === activeLiveSessionId),
+    [state.blockCosts, activeLiveSessionId],
+  )
+
   const feedEvents: FeedEvent[] = useMemo(() => [
     ...claudeCodeEvents.map(e => ({ ...e, _src: 'cc' as const })),
     ...opencodeEvents.map(e => ({ ...e, _src: 'oc' as const })),
@@ -585,7 +596,20 @@ export default function App() {
               model={sourceCost?.model}
               startedAt={focusStartedAt}
             />
-            {selectedSession && <LiveMetricCards key={selectedSession.sessionId} sessionId={selectedSession.sessionId} />}
+            {selectedSession && (
+              <LiveKpiBand
+                turns={focusTurns}
+                contextUsed={focusTurns?.at(-1)?.context_used || sourceCost?.context_used}
+                contextWindow={sourceCost?.context_window ?? knownContextWindow(sourceCost?.model) ?? undefined}
+                blockCosts={sessionBlockCosts}
+                costUsd={sourceCost?.cost_usd}
+                efficiency={sourceCost?.efficiency_score}
+                // The session's own first turn: focusStartedAt can come from another session's events
+                startedAt={focusTurns?.[0]?.ts ?? focusStartedAt}
+                now={Date.now()}
+              />
+            )}
+            {selectedSession && <LiveMetricCards snapshot={turnsSnapshot} />}
             <LiveBlocks
               key={activeLiveSessionId}
               attention={
@@ -597,7 +621,7 @@ export default function App() {
                 />
               }
               events={isClaudeCode || !selectedSession ? ccEvents : opencodeEvents}
-              blockCosts={state.blockCosts.filter(b => !b.sessionId || b.sessionId === activeLiveSessionId)}
+              blockCosts={sessionBlockCosts}
               prompts={isClaudeCode ? claudeCodePrompts : opencodePrompts}
               cost={sourceCost}
               sessionState={liveSessionState}

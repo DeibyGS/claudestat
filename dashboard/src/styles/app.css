@@ -38,3 +38,7 @@
 @media (max-width: 560px) {
   .cs-tree-nc .cs-tree-head, .cs-tree-nc .cs-span { grid-template-columns: minmax(0, 1fr) 56px }
 }
+
+/* KPI tiles: the block sparkline keeps its 72px instead of .cs-chart's 100% */
+.cs-kpi .row .cs-kpi-spark { width: 72px; flex: none }
+.cs-kpi-eff { display: flex; align-items: center; gap: 6px }

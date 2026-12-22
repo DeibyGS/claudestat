@@ -12,6 +12,13 @@ export function fmtDuration(ms: number): string {
   return '<1m'
 }
 
+/** Last path segment ("/a/b/" → "b"); empty for a missing path. */
+export function basename(p: string | null | undefined): string {
+  if (!p) return ''
+  const clean = p.replace(/\/+$/, '')
+  return clean.split('/').pop() || clean
+}
+
 export function fmtTok(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
   if (n >= 1_000) {

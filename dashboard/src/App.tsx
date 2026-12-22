@@ -14,6 +14,7 @@ import { ConfigPanel }        from './components/ConfigPanel'
 import { TracePanel }          from './components/TracePanel'
 import { SOURCE_LABELS } from './components/LiveSourceBar'
 import { LiveSessionList }    from './components/LiveSessionList'
+import { groupLiveSessions }  from './lib/liveSessions'
 import { LiveFocusHeader }    from './components/LiveFocusHeader'
 import { LiveMetricCards }    from './components/LiveMetricCards'
 import { AttentionCard }      from './components/AttentionCard'
@@ -550,7 +551,7 @@ export default function App() {
       <Sidebar
         activeTab={activeTab} onTabChange={setActiveTab}
         connStatus={connStatus}
-        liveCount={activeSources.length}
+        liveCount={groupLiveSessions(liveSessionRows).active.length}
         onOpenConfig={() => setConfigOpen(true)}
       />
       <div className="cs-main">

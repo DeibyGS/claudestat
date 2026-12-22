@@ -8,3 +8,13 @@
 @media (max-width: 900px) {
   .cs-side-mini { display: flex; gap: 8px; margin-left: auto; padding-left: 8px; flex: none; position: sticky; right: 0; background: var(--panel); border-left: 1px solid var(--line); box-shadow: 16px 0 0 var(--panel) }
 }
+
+/* Session list: nested sub-agents indent by depth (set as --depth on the row)
+   so the tree guide works at any nesting level (live-polish S4). */
+.cs-srow.child { margin-left: calc(18px * var(--depth, 1)); width: calc(100% - 18px * var(--depth, 1)) }
+@media (max-width: 900px) {
+  .cs-srow.child { margin-left: 0; width: 200px }
+  /* The bundle hides `.cs-sgroup > .cs-label`, which also matches the Recent
+     <summary class="cs-label">; keep that one visible as the fold chip. */
+  .cs-sgroup > summary.cs-label { display: flex }
+}

@@ -280,7 +280,22 @@ function readAllEntries(sinceTs: number): ParsedEntry[] {
 
 const USAGE_API_URL  = 'https://api.anthropic.com/api/oauth/usage'
 const USAGE_API_BETA = 'oauth-2025-04-20'
-const API_CACHE_TTL  = 5 * 60_000  // 5 minutes
+// Two windows on purpose: refetch every 2 min, trust a value for 10 min. When they
+// were the same (5 min) a cache written 0.3s after the daemon's tick looked "fresh"
+// on the next tick, expired before the one after, and the strip fell back to the
+// local estimate (e.g. 100% vs the real 41%) for minutes at a time.
+export const API_FETCH_MIN_AGE_MS = 2 * 60_000
+export const API_CACHE_TTL_MS     = 10 * 60_000
+
+/** True when a cached API value is old enough to fetch again (cross-process throttle). */
+export function apiFetchDue(ageMs: number): boolean {
+  return ageMs >= API_FETCH_MIN_AGE_MS
+}
+
+/** True while a cached API value still overrides the local JSONL estimate. */
+export function apiCacheValid(ageMs: number): boolean {
+  return ageMs < API_CACHE_TTL_MS
+}
 
 const API_DISK_CACHE = path.join(getClaudestatDir(), 'api-cache.json')
 
@@ -292,6 +307,10 @@ interface UsageAPIResponse {
   seven_day_opus:   UsageWindow | null
 }
 
+// Last fetch attempt in this process — failures (401/429/5xx/offline) write no disk
+// cache, so without this the daemon would retry on every 60s tick.
+let lastFetchAttempt = 0
+
 let apiCache: { cyclePct: number; weeklyPctAll: number; cycleResetAt: number; ts: number } | null = null
 
 /**
@@ -301,19 +320,21 @@ let apiCache: { cyclePct: number; weeklyPctAll: number; cycleResetAt: number; ts
  */
 export async function refreshFromApi(): Promise<void> {
   // Shared disk cache: all processes (daemon + MCP) read/write the same file.
-  // This ensures at most 1 API call per API_CACHE_TTL across all processes.
+  // This ensures at most 1 API call per API_FETCH_MIN_AGE_MS across all processes.
   try {
     const raw  = fs.readFileSync(API_DISK_CACHE, 'utf8')
     const disk = JSON.parse(raw) as typeof apiCache
-    if (disk && Date.now() - disk.ts < API_CACHE_TTL) {
+    if (disk && !apiFetchDue(Date.now() - disk.ts)) {
       apiCache = disk
       invalidateQuotaCache()
       return
     }
   } catch { /* no disk cache yet — proceed to API */ }
 
+  if (!apiFetchDue(Date.now() - lastFetchAttempt)) return
   const token = getOAuthAccessToken()
   if (!token) return
+  lastFetchAttempt = Date.now()
 
   try {
     const ctrl  = new AbortController()
@@ -364,11 +385,11 @@ export function computeQuota(forcePlan?: ClaudePlan): QuotaData {
   }
 
   // Load API data from disk cache if in-memory is stale (shared across processes)
-  if (!apiCache || now - apiCache.ts >= API_CACHE_TTL) {
+  if (!apiCache || !apiCacheValid(now - apiCache.ts)) {
     try {
       const raw  = fs.readFileSync(API_DISK_CACHE, 'utf8')
       const disk = JSON.parse(raw) as typeof apiCache
-      if (disk && now - disk.ts < API_CACHE_TTL) apiCache = disk
+      if (disk && apiCacheValid(now - disk.ts)) apiCache = disk
     } catch { }
   }
 
@@ -449,7 +470,7 @@ export function computeQuota(forcePlan?: ClaudePlan): QuotaData {
     : 0
 
   // Override with API data if fresh — matches claude.ai exactly
-  const apiFresh = apiCache != null && Date.now() - apiCache.ts < API_CACHE_TTL
+  const apiFresh = apiCache != null && apiCacheValid(Date.now() - apiCache.ts)
   const resolvedCyclePct     = apiFresh ? apiCache!.cyclePct                                       : cyclePct
   const resolvedWeeklyPctAll = apiFresh ? apiCache!.weeklyPctAll                                   : weeklyPctAll
   const resolvedCycleResetAt = (apiFresh && apiCache!.cycleResetAt > 0) ? apiCache!.cycleResetAt  : cycleResetAt

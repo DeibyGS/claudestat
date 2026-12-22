@@ -76,6 +76,10 @@ export function summarizeInput(input: string): string {
   if (!input.startsWith('{')) return input
   try {
     const obj = JSON.parse(input) as Record<string, unknown>
+    // Skill calls: name plus its args, e.g. "code-review medium"
+    if (typeof obj.skill === 'string' && obj.skill) {
+      return typeof obj.args === 'string' && obj.args ? `${obj.skill} ${obj.args}` : obj.skill
+    }
     for (const k of INPUT_KEYS) {
       if (typeof obj[k] === 'string' && obj[k]) return obj[k] as string
     }

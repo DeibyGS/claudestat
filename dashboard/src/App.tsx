@@ -11,13 +11,13 @@ import { Header }    from './components/Header'
 import { Sidebar, ALL_TABS, type Tab } from './components/Sidebar'
 import { QuotaStrip } from './components/QuotaStrip'
 import { ConfigPanel }        from './components/ConfigPanel'
-import { TracePanel }          from './components/TracePanel'
 import { SOURCE_LABELS } from './components/LiveSourceBar'
 import { LiveSessionList }    from './components/LiveSessionList'
 import { groupLiveSessions }  from './lib/liveSessions'
 import { LiveFocusHeader }    from './components/LiveFocusHeader'
 import { LiveMetricCards }    from './components/LiveMetricCards'
 import { AttentionCard }      from './components/AttentionCard'
+import { LiveBlocks }         from './components/LiveBlocks'
 import { LiveEventFeed, type FeedEvent } from './components/LiveEventFeed'
 import { fmtTok } from './components/shared'
 import { mergeLiveEvent } from './lib/liveEvents'
@@ -475,10 +475,6 @@ export default function App() {
     return () => clearTimeout(timer)
   }, [state.events.length])
 
-  const liveLayout: React.CSSProperties = {
-    flex: 1, overflow: 'hidden', display: 'flex',
-  }
-
   // ── Live tab derived state — memoized to avoid recompute on every SSE event ──
   const isClaudeCode = selectedSession?.source === 'claude-code'
 
@@ -581,48 +577,36 @@ export default function App() {
             active={activeLiveSessionId}
             onSelect={setActiveLiveSessionId}
           />
-          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          {/* One page scroll (S5): header → metrics → Attention | cost chart → Blocks → Events. */}
+          <main className="cs-focus">
             <LiveFocusHeader
               row={selectedSession}
               sessionState={liveSessionState}
               model={sourceCost?.model}
               startedAt={focusStartedAt}
             />
-            {sourceCost && (
-              <div style={{ padding: '8px 24px 0', flexShrink: 0 }}>
+            {selectedSession && <LiveMetricCards key={selectedSession.sessionId} sessionId={selectedSession.sessionId} />}
+            <LiveBlocks
+              key={activeLiveSessionId}
+              attention={
                 <AttentionCard
-                  loops={sourceCost.loops ?? []}
+                  loops={sourceCost?.loops ?? []}
                   errorPersistence={isClaudeCode ? (state.cost?.error_persistence ?? []) : []}
                   sessionState={liveSessionState}
                   waitingSinceMs={waitingSinceMs}
                 />
-              </div>
-            )}
-            {selectedSession && <LiveMetricCards key={selectedSession.sessionId} sessionId={selectedSession.sessionId} />}
-            <div style={liveLayout}>
-              <TracePanel
-                events={isClaudeCode || !selectedSession ? ccEvents : opencodeEvents}
-                startedAt={focusStartedAt}
-                cost={sourceCost}
-                blockCosts={state.blockCosts.filter(b => !b.sessionId || b.sessionId === activeLiveSessionId)}
-                meta={isClaudeCode ? metaStats : undefined}
-                quota={isClaudeCode ? quota : undefined}
-                sessionState={liveSessionState}
-                weeklyData={isClaudeCode ? state.weeklyData : []}
-                hiddenCost={isClaudeCode ? hiddenCost : undefined}
-                prompts={isClaudeCode ? claudeCodePrompts : opencodePrompts}
-                quotaStats={isClaudeCode ? quotaStats : undefined}
-                subAgentSessions={isClaudeCode ? state.subAgentSessions : []}
-                cliLabel={isClaudeCode ? 'Claude Code' : (selectedSession ? (SOURCE_LABELS[selectedSession.source] ?? selectedSession.source) : 'Claude Code')}
-                burnRateTokensPerMin={isClaudeCode ? undefined : ocBurnRate}
-                ocModelUsage={isClaudeCode ? undefined : ocModelUsage}
-              />
-            </div>
-            {/* Padded until T5 moves the feed into the single focus scroll (S5). */}
-            <div style={{ padding: '8px 24px 12px', flexShrink: 0 }}>
-              <LiveEventFeed events={feedEvents} projects={feedProjects} />
-            </div>
-          </div>
+              }
+              events={isClaudeCode || !selectedSession ? ccEvents : opencodeEvents}
+              startedAt={focusStartedAt}
+              blockCosts={state.blockCosts.filter(b => !b.sessionId || b.sessionId === activeLiveSessionId)}
+              prompts={isClaudeCode ? claudeCodePrompts : opencodePrompts}
+              cost={sourceCost}
+              sessionState={liveSessionState}
+              subAgentSessions={isClaudeCode ? state.subAgentSessions : []}
+              cliLabel={isClaudeCode ? 'Claude Code' : (selectedSession ? (SOURCE_LABELS[selectedSession.source] ?? selectedSession.source) : 'Claude Code')}
+            />
+            <LiveEventFeed events={feedEvents} projects={feedProjects} />
+          </main>
         </div>
       )}
 

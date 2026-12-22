@@ -137,7 +137,7 @@ export function LiveMetricCards({ sessionId }: { sessionId: string }) {
   return (
     <section className="cs-live-metrics" aria-label="Session metrics" aria-busy={!current}>
       <style>{`
-        .cs-live-metrics { flex-shrink: 0; padding: 8px 24px; max-height: 32vh; overflow-y: auto; border-bottom: 1px solid var(--line) }
+        .cs-live-metrics { flex-shrink: 0 }
         .cs-metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr)); gap: 8px }
         .cs-metric-card { min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel) }
         .cs-metric-card h3 { margin: 0 0 8px; color: var(--muted); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em }
@@ -147,7 +147,6 @@ export function LiveMetricCards({ sessionId }: { sessionId: string }) {
         .cs-time-split span { display: block; height: 100%; background: var(--accent) }
         .cs-turn-sparkline { display: block; width: 100%; height: 34px; color: var(--accent); margin-top: 4px }
         .cs-metric-status { color: var(--muted); font-size: 10px; margin-bottom: 6px }
-        @media (max-width: 900px) { .cs-live-metrics { padding: 8px 12px } }
       `}</style>
       {(!current || current.error) && <div className="cs-metric-status" role="status">{current?.error ? 'Metrics unavailable · retrying…' : 'Loading metrics…'}</div>}
       <MetricCards data={current?.data} />

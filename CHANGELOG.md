@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Sub-agent cost counted twice** — sub-agents are linked to their parent from the JSONL path and excluded from block and aggregate sums when the parent's `cost-state` already includes them (#94)
 - **OpenCode subscription sessions showed an estimated cost** — they now show the real $0 plus the API-equivalent price from OpenCode's catalog (#94)
 - **Live loop detection was too naive** — loops are now detected by the same tool repeated with the same normalized input within a time window, not just a raw call count; added an alert for consecutive tool calls that keep failing with the same error, Team/Enterprise plan quota percentages now come only from the usage API, and OpenCode sessions report their real provider, live state and git branch (#96)
+- **Live focus pushed off-screen on narrow screens** — the Live workspace now stacks at widths of 900px or less, so the selected session stays readable on phones (#101)
 
 ### Added
 
@@ -21,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Per-turn cost, usage, lines changed, API vs tool time, thinking token estimate and compactions** for Claude Code and OpenCode sessions, plus `GET /api/sessions/:id/turns` (#97)
 - **Design tokens, a grouped sidebar and a pinned quota strip** across every dashboard view (#98)
 - **Live tab focus view** — a session list with nested sub-agents, a focus header, an "Atención" card surfacing loops/persistent errors/waiting sessions, a cost-per-block chart and a live cross-session event feed (#99)
+- **Live metric cards** for the selected session — lines added/removed, API vs tool time, thinking tokens, compactions with their latest pre-compaction tokens and a per-turn cost sparkline (#101)
 
 ## [1.23.1] - 2026-11-07
 

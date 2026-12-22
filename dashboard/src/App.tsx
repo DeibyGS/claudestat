@@ -2,8 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, Comp
 import { AlertTriangle, WifiOff, Zap, TrendingUp } from 'lucide-react'
 import type {
   AppState, TraceEvent, CostInfo, BlockCost, DailyActivity,
-  MetaStats, MetaSnapshot, DaySessions, ProjectSummary,
-  QuotaData, SessionState, ClaudeStatsData, QuotaStats, SubAgentSession,
+  DaySessions, ProjectSummary,
+  QuotaData, SessionState, ClaudeStatsData, SubAgentSession,
   ActiveSource, ToolStatus, OrchTimeline, LiveSessionRow
 } from './types'
 import type { SystemConfig } from './components/SystemView'
@@ -73,8 +73,6 @@ export default function App() {
   // 'idle' = antes de conectar, 'connected' = SSE activo, 'error' = daemon caído
   const [connStatus,   setConnStatus]  = useState<'idle' | 'connected' | 'error'>('idle')
   const [activeTab,    setActiveTab]   = useState<Tab>(loadInitialTab)
-  const [metaStats,    setMetaStats]   = useState<MetaStats | undefined>()
-  const [metaHistory,  setMetaHistory] = useState<MetaSnapshot[]>([])
   const [historyDays,    setHistoryDays]    = useState<DaySessions[]>([])
   const [historyPeriod,  setHistoryPeriod]  = useState(30)
   const [projects,        setProjects]       = useState<ProjectSummary[]>([])
@@ -84,15 +82,10 @@ export default function App() {
   const [killSwitchActive, setKillSwitchActive] = useState(false)
   const [quota,        setQuota]       = useState<QuotaData | undefined>()
   const [configOpen,   setConfigOpen]  = useState(false)
-  const [hiddenCost,   setHiddenCost]  = useState<{
-    loop_waste_usd: number; total_cost_usd: number
-    loop_sessions:  number; total_loops:    number; total_sessions: number
-  } | undefined>()
   const [prompts,      setPrompts]     = useState<Array<{ index: number; ts: number; text: string }>>([]);
   const [claudeStats,  setClaudeStats] = useState<ClaudeStatsData | undefined>()
   const [systemConfig,      setSystemConfig]      = useState<SystemConfig | undefined>()
   const [systemConfigError, setSystemConfigError] = useState(false)
-  const [quotaStats,   setQuotaStats]  = useState<QuotaStats | undefined>()
   const [activeSources,    setActiveSources]    = useState<ActiveSource[]>([])
   const [liveSessionRows,  setLiveSessionRows]  = useState<LiveSessionRow[]>([])
   const [activeLiveSessionId, setActiveLiveSessionId] = useState<string>('')
@@ -105,7 +98,6 @@ export default function App() {
   const [ocContextInfo, setOcContextInfo] = useState<{ context_used?: number; context_window?: number } | undefined>()
   const [ccContextInfo, setCcContextInfo] = useState<{ context_used?: number; context_window?: number } | undefined>()
   const [ocLastEntry, setOcLastEntry] = useState<{ inputTokens: number; outputTokens: number; cacheRead?: number; inputUsd: number; outputUsd: number; totalUsd: number } | undefined>()
-  const [ocModelUsage, setOcModelUsage] = useState<Array<{ model: string; sessions: number; totalCost: number }>>([])
   const [orchData, setOrchData] = useState<OrchTimeline | null>(null)
   const stateRef = useRef(state)
   stateRef.current = state
@@ -267,10 +259,9 @@ export default function App() {
       .catch(() => {})
   }, [state.sessionId, ccSessionId])
 
-  // ── Consolidated slow polling (60s): hidden-cost, claude-stats, projects ────
+  // ── Consolidated slow polling (60s): claude-stats, projects ────
   useEffect(() => {
     function fetchSlowData() {
-      fetch('/hidden-cost').then(r => r.ok ? r.json() : null).then(d => d && setHiddenCost(d)).catch(() => {})
       fetch('/claude-stats').then(r => r.ok ? r.json() : null).then(d => d && setClaudeStats(d)).catch(() => {})
       fetch('/projects').then(r => r.json()).then(d => {
         setProjects(d.projects ?? [])
@@ -283,14 +274,9 @@ export default function App() {
     return () => clearInterval(t)
   }, [])
 
-  // ── Consolidated fast polling (15s): meta-stats, quota ──────────────────────
+  // ── Consolidated fast polling (15s): quota ──────────────────────
   useEffect(() => {
     function fetchFastData() {
-      fetch('/meta-stats').then(r => r.ok ? r.json() : null).then(d => {
-        if (!d) return
-        setMetaStats(d.current)
-        setMetaHistory(d.history ?? [])
-      }).catch(() => {})
       fetch('/quota').then(r => r.ok ? r.json() : null).then(d => d && setQuota(d)).catch(() => {})
     }
     fetchFastData()
@@ -440,8 +426,6 @@ export default function App() {
   // ── Quota re-fetch on session state change ──────────────────────────────────
   useEffect(() => {
     fetch('/quota').then(r => r.ok ? r.json() : null).then(d => d && setQuota(d)).catch(() => {})
-    fetch('/api/quota-stats').then(r => r.json()).then(setQuotaStats).catch(() => {})
-    fetch('/api/oc-model-usage?days=7').then(r => r.ok ? r.json() : null).then(d => d && setOcModelUsage(d.models ?? [])).catch(() => {})
   }, [state.sessionState])
 
   // ── Remember last view (S9) ──────────────────────────────────────────────────
@@ -502,14 +486,6 @@ export default function App() {
       projected_hourly_usd: isClaudeCode ? state.cost?.projected_hourly_usd : undefined,
     }
   }, [selectedSession, isClaudeCode, state.cost, ocContextInfo, ccContextInfo])
-
-  const ocBurnRate = useMemo(() => {
-    if (isClaudeCode || !selectedSession || opencodeEvents.length < 2) return undefined
-    const mins = (opencodeEvents[opencodeEvents.length - 1].ts - opencodeEvents[0].ts) / 60_000
-    if (mins < 2) return undefined
-    const total = selectedSession.input_tokens + selectedSession.output_tokens
-    return total > 0 ? Math.round(total / mins) : undefined
-  }, [isClaudeCode, selectedSession, opencodeEvents])
 
   const ccLast  = ccEvents[ccEvents.length - 1]
   const ccState: SessionState = !ccLast || Date.now() - ccLast.ts > 120_000 ? 'idle'

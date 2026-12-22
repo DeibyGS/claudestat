@@ -495,9 +495,9 @@ const STEP_FINISH_CACHE_TTL = 5 * 60_000
 // TODOS los steps de la sesión en vez de solo el último. Permite que el
 // Live tab arranque con el historial completo de Cost/block, no solo el
 // primer bloque que llegue después de conectarse.
-export async function getAllStepFinishBlocksForSession(sessionId: string): Promise<BlockCostEntry[]> {
+export async function getAllStepFinishBlocksForSession(sessionId: string, opts: { fresh?: boolean } = {}): Promise<BlockCostEntry[]> {
   const cached = stepFinishBlocksCache.get(sessionId)
-  if (cached && Date.now() - cached.ts < STEP_FINISH_CACHE_TTL) return cached.data
+  if (!opts.fresh && cached && Date.now() - cached.ts < STEP_FINISH_CACHE_TTL) return cached.data
 
   let db: ReturnType<typeof openDb> | null = null
   try {

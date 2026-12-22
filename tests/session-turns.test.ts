@@ -85,3 +85,21 @@ describe('GET /api/sessions/:id/turns', () => {
     assert.equal(res.body.totals.api_ms, 50)   // always a number — never null
   })
 })
+
+describe('GET /api/sessions/:id/block-costs', () => {
+  before((_, done) => { server.listen(0, () => { PORT = (server.address() as any).port; done() }) })
+  after((_, done) => { server.close(() => done()) })
+
+  test('unknown session id returns 404', async () => {
+    const res = await getJSON('/api/sessions/does-not-exist/block-costs')
+    assert.equal(res.status, 404)
+  })
+
+  test('CC session without a JSONL returns an empty history', async () => {
+    const sid = 'blockcost-route-cc-0001'
+    dbOps.upsertSession({ id: sid, cwd: '/tmp', started_at: Date.now(), source: 'claude-code' } as any)
+    const res = await getJSON(`/api/sessions/${sid}/block-costs`)
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body.blockCosts, [])
+  })
+})

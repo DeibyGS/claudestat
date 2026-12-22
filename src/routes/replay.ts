@@ -2,6 +2,8 @@ import { Router, type Request, type Response } from 'express'
 import { dbOps, type AssistantTurnRow } from '../db'
 import { getOpencodeEvents } from './opencode-reader'
 import { getContextWindow } from '../pricing'
+import { getAllBlockCostsForSession } from '../watchers/claude-code'
+import { getAllStepFinishBlocksForSession } from '../watchers/opencode'
 
 export const replayRouter = Router()
 
@@ -154,4 +156,22 @@ replayRouter.get('/api/sessions/:id/turns', (req: Request, res: Response) => {
       compactions,
     },
   })
+})
+
+// Block cost history for any session. The SSE init only carries the latest
+// CC/OC session's history, so Live fetches this when another session is picked.
+// Same per-source readers as stream.ts (CC from its .jsonl, OC from its SQLite),
+// read fresh: the client replaces its copy of the session with this history.
+replayRouter.get('/api/sessions/:id/block-costs', async (req: Request, res: Response) => {
+  const { id } = req.params
+  const session = dbOps.getSession(id)
+  if (!session) { res.status(404).json({ error: 'session not found' }); return }
+  try {
+    const costs = session.source === 'opencode'
+      ? await getAllStepFinishBlocksForSession(id, { fresh: true })
+      : await getAllBlockCostsForSession(id, { fresh: true })
+    res.json({ blockCosts: costs.map(c => ({ ...c, sessionId: id })) })
+  } catch {
+    res.json({ blockCosts: [] })
+  }
 })

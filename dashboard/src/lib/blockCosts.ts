@@ -85,3 +85,23 @@ export function costsByBlock(blocks: BlockLike[], costs: BlockCost[], prompts: P
   }
   return out
 }
+
+/**
+ * Replaces one session's entries with its fetched history (GET
+ * /api/sessions/:id/block-costs, read fresh). Live entries of that session are
+ * dropped rather than deduped: CC live entries carry only endTs while history
+ * entries anchor on startTs, so they can't be matched reliably and keeping
+ * them would count a block twice.
+ */
+export function mergeSessionBlockCosts(all: BlockCost[], sessionId: string, fetched: BlockCost[]): BlockCost[] {
+  return [...all.filter(c => c.sessionId !== sessionId), ...fetched.map(c => ({ ...c, sessionId }))]
+}
+
+/**
+ * SSE init carries only the latest CC/OC sessions' history: replace those and
+ * keep the rest, so a reconnect doesn't wipe the focused session's costs.
+ */
+export function mergeInitBlockCosts(prev: BlockCost[], init: BlockCost[]): BlockCost[] {
+  const initSessions = new Set(init.map(c => c.sessionId))
+  return [...prev.filter(c => c.sessionId && !initSessions.has(c.sessionId)), ...init]
+}

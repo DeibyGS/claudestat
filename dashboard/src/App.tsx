@@ -14,6 +14,7 @@ import { ConfigPanel }        from './components/ConfigPanel'
 import { TracePanel }          from './components/TracePanel'
 import { SOURCE_LABELS } from './components/LiveSourceBar'
 import { LiveSessionList }    from './components/LiveSessionList'
+import { groupLiveSessions }  from './lib/liveSessions'
 import { LiveFocusHeader }    from './components/LiveFocusHeader'
 import { LiveMetricCards }    from './components/LiveMetricCards'
 import { AttentionCard }      from './components/AttentionCard'
@@ -543,6 +544,7 @@ export default function App() {
     ...claudeCodeEvents.map(e => ({ ...e, _src: 'cc' as const })),
     ...opencodeEvents.map(e => ({ ...e, _src: 'oc' as const })),
   ].sort((a, b) => b.ts - a.ts), [claudeCodeEvents, opencodeEvents])
+  const feedProjects = useMemo(() => new Map(liveSessionRows.map(r => [r.sessionId, r.project])), [liveSessionRows])
 
   return (
     <div className="cs-app">
@@ -550,7 +552,7 @@ export default function App() {
       <Sidebar
         activeTab={activeTab} onTabChange={setActiveTab}
         connStatus={connStatus}
-        liveCount={activeSources.length}
+        liveCount={groupLiveSessions(liveSessionRows).liveCount}
         onOpenConfig={() => setConfigOpen(true)}
       />
       <div className="cs-main">
@@ -616,7 +618,10 @@ export default function App() {
                 ocModelUsage={isClaudeCode ? undefined : ocModelUsage}
               />
             </div>
-            <LiveEventFeed events={feedEvents} />
+            {/* Padded until T5 moves the feed into the single focus scroll (S5). */}
+            <div style={{ padding: '8px 24px 12px', flexShrink: 0 }}>
+              <LiveEventFeed events={feedEvents} projects={feedProjects} />
+            </div>
           </div>
         </div>
       )}

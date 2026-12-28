@@ -17,7 +17,7 @@ export interface ModelPricing {
 }
 
 /**
- * Official first-party rates, verified 2026-11-15 against
+ * Official first-party rates, verified 2026-12-28 against
  * https://platform.claude.com/docs/en/about-claude/pricing
  *
  * Order matters for the family fallback: within each family the newest model
@@ -26,7 +26,7 @@ export interface ModelPricing {
  * '…[1m]') resolve by the longest key they contain, so order does not matter
  * for those.
  * cacheCreate is the 5-minute TTL write rate. Cache reads are 0.025x input on
- * Fable/Mythos 5.1+, 0.05x on Opus 5.5 / Sonnet 5.5 and 0.1x elsewhere.
+ * Fable/Mythos 5.1+, 0.05x on Opus/Sonnet 5.5+ and 0.1x elsewhere.
  */
 export const PRICING: Record<string, ModelPricing> = {
   'claude-fable-5-2':           { input: 8,    output: 40,   cacheRead: 0.20, cacheCreate: 10    },
@@ -35,6 +35,7 @@ export const PRICING: Record<string, ModelPricing> = {
   'claude-mythos-5-2':          { input: 8,    output: 40,   cacheRead: 0.20, cacheCreate: 10    },
   'claude-mythos-5-1':          { input: 10,   output: 50,   cacheRead: 0.25, cacheCreate: 12.50 },
   'claude-mythos-5':            { input: 10,   output: 50,   cacheRead: 1.00, cacheCreate: 12.50 },
+  'claude-opus-5-6':            { input: 4,    output: 20,   cacheRead: 0.20, cacheCreate: 5.00  },
   'claude-opus-5-5':            { input: 4,    output: 20,   cacheRead: 0.20, cacheCreate: 5.00  },
   'claude-opus-5':              { input: 5,    output: 25,   cacheRead: 0.50, cacheCreate: 6.25  },
   'claude-opus-4-8':            { input: 5,    output: 25,   cacheRead: 0.50, cacheCreate: 6.25  },
@@ -45,6 +46,7 @@ export const PRICING: Record<string, ModelPricing> = {
   // Opus 4 / Sonnet 4 only by their dated IDs: a bare 'claude-opus-4' key would
   // swallow every future 'claude-opus-4-N' and bill it at $15/$75.
   'claude-opus-4-20250514':     { input: 15,   output: 75,   cacheRead: 1.50, cacheCreate: 18.75 },
+  'claude-sonnet-5-6':          { input: 2,    output: 10,   cacheRead: 0.10, cacheCreate: 2.50  },
   'claude-sonnet-5-5':          { input: 2,    output: 10,   cacheRead: 0.10, cacheCreate: 2.50  },
   'claude-sonnet-5':            { input: 2,    output: 10,   cacheRead: 0.20, cacheCreate: 2.50  },
   'claude-sonnet-4-6':          { input: 3,    output: 15,   cacheRead: 0.30, cacheCreate: 3.75  },

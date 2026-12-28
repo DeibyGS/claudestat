@@ -1,6 +1,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { generateTip, renderWeeklyInsight } from '../src/insights'
+import { generateTip, renderWeeklyInsight, getUsageInsights } from '../src/insights'
+import { dbOps } from '../src/db'
 import type { WeeklyInsightData } from '../src/insights'
 
 process.env.CLAUDESTAT_DB_PATH ??= ':memory:'
@@ -92,5 +93,16 @@ describe('renderWeeklyInsight', () => {
     assert.match(out, /Top tool/i)
     assert.match(out, /Efficiency/i)
     assert.match(out, /Tip:/i)
+  })
+})
+
+describe('getUsageInsights — cache savings', () => {
+  test('uses per-million rates: full input price minus cache-read price', (t) => {
+    t.mock.method(dbOps, 'getCacheReadByModel', () => [
+      { model: 'claude-opus-5-6',      cache_read: 1_000_000 }, // 4 − 0.20 = $3.80
+      { model: 'claude-opus-5-6[1m]',  cache_read: 1_000_000 }, // suffixed ID, same price
+      { model: 'mimo-v2.6-flash-free', cache_read: 1_000_000 }, // unpriced → $0
+    ])
+    assert.ok(Math.abs(getUsageInsights(7).cache_savings_usd - 7.6) < 1e-9)
   })
 })

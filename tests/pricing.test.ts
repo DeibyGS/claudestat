@@ -19,7 +19,7 @@ describe('model-pricing — official Anthropic prices', () => {
     assert.equal(pricingFor('claude-opus-5-5'), PRICING['claude-opus-5-5'])
     assert.equal(pricingFor('claude-sonnet-4-6-20250514').input, 3)
     // Unknown opus version must bill at opus prices, not Sonnet fallback
-    assert.equal(pricingFor('claude-opus-9-9'), PRICING['claude-opus-5-5'])
+    assert.equal(pricingFor('claude-opus-9-9'), PRICING['claude-opus-5-6'])
     assert.equal(pricingFor('sonnet').output, 10)
     // Bare family → newest model of that family (Haiku 5.5 base tier)
     assert.equal(pricingFor('haiku').input, 0.10)
@@ -38,6 +38,8 @@ describe('model-pricing — official Anthropic prices', () => {
       ['claude-mythos-5-2', { input: 8,    output: 40,   cacheRead: 0.20, cacheCreate: 10    }],
       ['claude-mythos-5-1', { input: 10,   output: 50,   cacheRead: 0.25, cacheCreate: 12.50 }],
       ['claude-mythos-5',   { input: 10,   output: 50,   cacheRead: 1.00, cacheCreate: 12.50 }],
+      ['claude-opus-5-6',   { input: 4,    output: 20,   cacheRead: 0.20, cacheCreate: 5.00  }],
+      ['claude-sonnet-5-6', { input: 2,    output: 10,   cacheRead: 0.10, cacheCreate: 2.50  }],
       ['claude-sonnet-5-5', { input: 2,    output: 10,   cacheRead: 0.10, cacheCreate: 2.50  }],
       ['claude-haiku-5-5',  { input: 0.10, output: 0.50, cacheRead: 0.01, cacheCreate: 0.125 }],
       ['claude-opus-4-5-20251101',   { input: 5,  output: 25, cacheRead: 0.50, cacheCreate: 6.25  }],

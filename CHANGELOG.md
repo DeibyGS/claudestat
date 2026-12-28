@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Opus 5.6 and Sonnet 5.6 costs were overstated** — both now have their own prices instead of the older Opus 5 and Sonnet 5 rates
+- **Cache savings in `claudestat insights` and the `get_usage_insights` MCP tool** — priced models showed amounts up to a million times too high
 - **Broken layout outside the Live view** — the tooltip wrapper stretched its content to 100%: totals spilled out of their cards in Top, tool names were cut off, and History and System rows wrapped
 - **Quota strip was in Spanish** — it now matches the rest of the dashboard
 - **`claudestat config --help` showed wrong loop detection defaults** — they are 3 calls in 600 seconds

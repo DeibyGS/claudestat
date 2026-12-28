@@ -177,6 +177,18 @@ describe('MCP server — bug regressions', () => {
     }
   })
 
+  test('announces the package version by default', async () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'))
+    const server = createMcpServer()
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await (server as any).connectForTest(serverTransport)
+    const client = new Client({ name: 'test-client', version: '1.0.0' }, { capabilities: {} })
+    await client.connect(clientTransport)
+    assert.equal(client.getServerVersion()?.version, pkg.version)
+    await client.close()
+    await server.stop()
+  })
+
   test('addTool/removeTool are reflected in tools/list', async () => {
     const server = createMcpServer({ name: 'claudestat-test', version: '0.0.0-test' })
     server.addTool({

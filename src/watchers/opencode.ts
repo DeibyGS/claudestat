@@ -426,6 +426,7 @@ export const opencodeAdapter: PollableAdapter = {
         }
       }
 
+      const modelById = new Map(rows.map(r => [r.id, r.model]))
       return grouped.map(row => {
         const modelRef = parseModelRef(row.model)
         const modelId = modelRef.id
@@ -445,6 +446,7 @@ export const opencodeAdapter: PollableAdapter = {
         // Query latest step for actual context usage (step-finish en v1,
         // último assistant message con tokens en v2)
         let contextUsed = row.tokens_input + row.tokens_cache_read + row.tokens_cache_write + row.tokens_output
+        let contextWindowUsed = contextWindow
         let lastEntry: CostUpdate['lastEntry'] = undefined
         try {
           if (db) {
@@ -452,10 +454,22 @@ export const opencodeAdapter: PollableAdapter = {
             const stepFinish = steps[0]
 
             if (stepFinish && stepFinish.total_tokens) {
-              contextUsed = stepFinish.total_tokens
               if (stepFinish.time_created !== lastEmittedStepFinishTs.get(row.id)) {
                 lastEmittedStepFinishTs.set(row.id, stepFinish.time_created)
                 lastEntry = stepFinishRowToBlockCost(stepFinish, contextWindow, apiPricing) ?? undefined
+              }
+            }
+
+            // In a chain the context is that of the latest step, whichever session has it
+            let latest: { id: string; step: StepFinishRow } | undefined
+            for (const id of row.memberIds) {
+              const step = id === row.id ? stepFinish : querySteps(db, id, v2, 'DESC', 1)[0]
+              if (step?.total_tokens && (!latest || step.time_created >= latest.step.time_created)) latest = { id, step }
+            }
+            if (latest) {
+              contextUsed = latest.step.total_tokens
+              if (latest.id !== row.id) {
+                contextWindowUsed = catalogFor(db, parseModelRef(modelById.get(latest.id) ?? null)).contextWindow
               }
             }
           }
@@ -476,7 +490,7 @@ export const opencodeAdapter: PollableAdapter = {
             ocState:   ocSessionState(row.time_busy, row.time_idle),
             gitBranch: ocBranch(projectCwd, row.time_updated),
             context_used: contextUsed,
-            context_window: contextWindow,
+            context_window: contextWindowUsed,
             lastModel: modelId,
             firstTs: row.time_created,
             lastTs:  row.time_updated,

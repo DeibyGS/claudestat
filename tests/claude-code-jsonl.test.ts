@@ -76,6 +76,21 @@ describe('processJSONL — duplicate content-block lines', () => {
   })
 })
 
+describe('processJSONL — context of zero-usage lines', () => {
+  test('a <synthetic> line (API error) keeps the context of the last real call', async () => {
+    const synthetic = JSON.parse(assistantLine('msg_2', 0, 'text'))
+    synthetic.message.model = '<synthetic>'
+    synthetic.message.usage.output_tokens = 0
+    const f = tmpFile('synthetic')
+    fs.writeFileSync(f, assistantLine('msg_1', 900_000, 'text') + '\n')
+    const before = await processJSONL(f)
+    fs.appendFileSync(f, JSON.stringify(synthetic) + '\n')
+    const after = await processJSONL(f)
+    assert.equal(after!.context_used, 900_000)
+    assert.equal(after!.context_window, before!.context_window)
+  })
+})
+
 describe('processJSONL — cost-state authority', () => {
   test('cost-state totalCostUSD overrides computed cost', async () => {
     const f = tmpFile('coststate')

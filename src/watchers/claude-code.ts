@@ -144,10 +144,14 @@ export async function processJSONL(filePath: string): Promise<CostUpdate | null>
         totals.cache_creation += usage.cache_creation_input_tokens  ?? 0
         const price = pricingForUsage(model, usage)  // resolved once per API call
         totals.cost_usd       += costFromPricing(price, usage)
-        totals.context_used    = (usage.input_tokens                ?? 0)
-                               + (usage.cache_read_input_tokens     ?? 0)
-                               + (usage.cache_creation_input_tokens ?? 0)
-        totals.context_window  = getContextWindow(model)
+        const contextUsed = (usage.input_tokens                ?? 0)
+                          + (usage.cache_read_input_tokens     ?? 0)
+                          + (usage.cache_creation_input_tokens ?? 0)
+        // <synthetic> lines (API errors) carry no usage: the context is still as full as before
+        if (contextUsed > 0) {
+          totals.context_used   = contextUsed
+          totals.context_window = getContextWindow(model)
+        }
 
         const M     = 1_000_000
         const inp   = usage.input_tokens ?? 0

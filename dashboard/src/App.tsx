@@ -14,6 +14,7 @@ import { ConfigPanel }        from './components/ConfigPanel'
 import { SOURCE_LABELS } from './lib/sourceLabels'
 import { LiveSessionList }    from './components/LiveSessionList'
 import { groupLiveSessions }  from './lib/liveSessions'
+import { heavyContextSessions, type HeavyContext } from './lib/heavyContext'
 import { LiveFocusHeader }    from './components/LiveFocusHeader'
 import { LiveMetricCards }    from './components/LiveMetricCards'
 import { AttentionCard }      from './components/AttentionCard'
@@ -43,8 +44,6 @@ const TopView      = lazy(() => import('./components/TopView').then(m => ({ defa
 const SystemView   = lazy(() => import('./components/SystemView').then(m => ({ default: m.SystemView })))
 const OrchestrateView = lazy(() => import('./components/OrchestrateView').then(m => ({ default: m.OrchestrateView })))
 
-const HEAVY_BLOCK_THRESHOLD = 500_000
-const STALE_SOURCE_MS = 30 * 60 * 1000
 const MAX_EVENTS = 10_000
 
 
@@ -98,7 +97,6 @@ export default function App() {
   const [claudeCodePrompts, setClaudeCodePrompts] = useState<Array<{ index: number; ts: number; text: string }>>([])
   const [ocContextInfo, setOcContextInfo] = useState<{ context_used?: number; context_window?: number } | undefined>()
   const [ccContextInfo, setCcContextInfo] = useState<{ context_used?: number; context_window?: number } | undefined>()
-  const [ocLastEntry, setOcLastEntry] = useState<{ inputTokens: number; outputTokens: number; cacheRead?: number; inputUsd: number; outputUsd: number; totalUsd: number } | undefined>()
   const [orchData, setOrchData] = useState<OrchTimeline | null>(null)
   const stateRef = useRef(state)
   stateRef.current = state
@@ -208,17 +206,6 @@ export default function App() {
             if (p.context_used != null || p.context_window != null) {
               setCcContextInfo({ context_used: p.context_used, context_window: p.context_window })
             }
-          }
-          if (msg.type === 'block_cost' && msg.payload?.session_id && msg.payload?.source === 'opencode') {
-            const p = msg.payload
-            setOcLastEntry({
-              inputTokens: p.inputTokens ?? 0,
-              outputTokens: p.outputTokens ?? 0,
-              cacheRead: p.cacheRead,
-              inputUsd: p.inputUsd ?? 0,
-              outputUsd: p.outputUsd ?? 0,
-              totalUsd: p.totalUsd ?? 0,
-            })
           }
           setState(prev => handleMessage(prev, msg))
         } catch {}
@@ -382,7 +369,6 @@ export default function App() {
   // ── OpenCode events polling (5s when active non-CC session) ─────────────────
   const orchProjectPath = orchData && (orchData.status === 'active' || orchData.status === 'paused') ? orchData.project_path : null
   const liveSources = activeSources.filter(s => !orchProjectPath || !s.project || s.project !== orchProjectPath)
-  const freshSources = activeSources.filter(s => Date.now() - s.last_seen_ms < STALE_SOURCE_MS)
   // liveSessionRows (not the source-deduped activeSources) — the side list lets the
   // user pick any concurrent session or sub-agent, not just the one "dominant" row
   // per source that activeSources keeps (code-review finding, live-tab-v2 T7).
@@ -518,13 +504,7 @@ export default function App() {
     : (Date.now() - selectedSession.last_seen_ms) < 30_000 ? 'waiting_for_input'
     : 'idle'
 
-  const lastBlock = state.blockCosts.at(-1)
-  const ccHeavyTokens = lastBlock && lastBlock.inputTokens >= HEAVY_BLOCK_THRESHOLD ? lastBlock.inputTokens : null
-  const ccHeavyCache = lastBlock && lastBlock.cacheRead != null && lastBlock.cacheRead >= HEAVY_BLOCK_THRESHOLD ? lastBlock.cacheRead : lastBlock && lastBlock.context_used != null && lastBlock.context_used >= HEAVY_BLOCK_THRESHOLD ? lastBlock.context_used : undefined
-  const ocSource = freshSources.find(s => s.source === 'opencode')
-  const ocThreshold = ocSource && ocSource.input_tokens >= HEAVY_BLOCK_THRESHOLD
-  const ocHeavyTokens = ocThreshold ? (ocLastEntry?.inputTokens ?? ocSource!.input_tokens) : null
-  const ocHeavyCache = ocThreshold ? (ocLastEntry?.cacheRead ?? ocSource!.cache_read) : undefined
+  const heavyContexts = heavyContextSessions(liveSessionRows)
 
   // ── Live tab v2 (T7, S11): focus header + Atención card + global feed ───────
   const liveSessionState: SessionState = isClaudeCode ? ccState : ocState
@@ -575,8 +555,7 @@ export default function App() {
       {connStatus === 'error'  && <DisconnectedBanner />}
       {killSwitchActive        && <KillSwitchBanner />}
       {compactingSessionId && <CompactBanner />}
-      {ccHeavyTokens !== null && <HeavyContextBanner source="claude-code" tokens={ccHeavyTokens} cacheTokens={ccHeavyCache} />}
-      {ocHeavyTokens !== null && <HeavyContextBanner source="opencode" tokens={ocHeavyTokens} cacheTokens={ocHeavyCache} />}
+      {heavyContexts.map(h => <HeavyContextBanner key={h.source} heavy={h} />)}
 
       {activeTab === 'live' && (
         <div className="cs-live-workspace" style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex' }}>
@@ -819,11 +798,11 @@ function AlertBanner({ icon: Icon, color, title, subtitle, action }: {
 const DisconnectedBanner = () => <AlertBanner icon={WifiOff}       color="#f0883e" title="Daemon disconnected"      subtitle="reconnecting automatically…" />
 const KillSwitchBanner   = () => <AlertBanner icon={AlertTriangle} color="#f85149" title="Kill switch active"      subtitle="5h quota exceeded · new tool calls blocked" />
 const CompactBanner      = () => <AlertBanner icon={Zap}           color="#d29922" title="Claude Code is compacting context" subtitle="tool history is automatically summarized to free up space" />
-const HeavyContextBanner = ({ source, tokens, cacheTokens }: { source: string; tokens: number; cacheTokens?: number }) =>
+const HeavyContextBanner = ({ heavy: h }: { heavy: HeavyContext }) =>
   <AlertBanner
     icon={TrendingUp}
     color="#a371f7"
-    title={`${SOURCE_LABELS[source] ?? source} — Heavy context · ${fmtTok(tokens)} new${cacheTokens ? ` + ${fmtTok(cacheTokens)} cache` : ''}`}
+    title={[SOURCE_LABELS[h.source] ?? h.source, h.project?.split(/[\\/]/).pop(), `Heavy context · ${Math.floor(h.pct)}% of the window (${fmtTok(h.used)} / ${fmtTok(h.window)})`].filter(Boolean).join(' — ')}
     subtitle="save important context before compacting"
     action={{ label: 'Copy /checkpoint', onClick: () => navigator.clipboard.writeText('/checkpoint') }}
   />

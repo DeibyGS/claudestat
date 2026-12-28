@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **OpenCode sessions no longer lose their tools** — the first poll after a start imports tool calls for sessions claudestat had not seen, and chained sessions keep the tools of every session in the chain
+- **"Heavy context" banner fired on token volume, not on a full context** — it now appears when a session fills 80% or more of its model's window, for Claude Code and OpenCode, and names the project
+- **Context usage dropped to 0 after an API error** (Claude Code), and chained OpenCode sessions showed the context of their first session instead of the latest one
+- **The MCP server announced version 1.15.0** — it now reports the installed version
 
 ## [1.25.1] - 2026-12-29
 

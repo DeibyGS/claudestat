@@ -26,6 +26,8 @@ Once registered, ask Claude things like:
 | `get_usage_insights` | Deep insights: cost per project, cache savings, efficiency trend, peak hours, model breakdown |
 | `get_model_breakdown` | Cost and session count broken down by Claude model (Sonnet, Haiku, Opus) |
 | `get_weekly_insight` | Weekly summary with actionable tip |
+| `get_context_status` | Context window usage of the current session, with a saturation bar |
+| `get_daily_summary` | Today against yesterday and the 7-day average |
 
 Since v1.16.0 the server runs on the official `@modelcontextprotocol/sdk` over stdio (previously a hand-rolled JSON-RPC engine), giving standards-compliant handshakes and protocol-version negotiation. Works without the daemon running (reads SQLite directly), but will warn you to start it if it's not active.
 

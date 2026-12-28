@@ -3,6 +3,8 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
+import fs from 'fs'
+import path from 'path'
 import { dbOps } from './db'
 import { computeQuota, refreshFromApi, exceedsPromptLimit } from './quota-tracker'
 import { getWeeklyInsightData, generateTip, getUsageInsights } from './insights'
@@ -596,9 +598,15 @@ function startContextPolling(sdk: SdkMcpServer): NodeJS.Timeout {
 
 // ─── Factory ──────────────────────────────────────────────────────────────────
 
+/** Version announced to MCP clients. Never throws: a missing package.json must not stop the server. */
+function packageVersion(): string {
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')).version }
+  catch { return 'unknown' }
+}
+
 export function createMcpServer(options?: McpServerOptions): McpServer {
   const name = options?.name ?? 'claudestat'
-  const version = options?.version ?? '1.15.0'
+  const version = options?.version ?? packageVersion()
   const contextPolling = options?.contextPolling ?? false
 
   let _tools: ToolDefinition[] = [...DEFAULT_TOOL_DEFINITIONS]

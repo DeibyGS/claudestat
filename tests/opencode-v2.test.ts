@@ -604,6 +604,28 @@ describe('opencode watcher — tool backfill', () => {
     assert.deepEqual(toolsOf('ses_bf_first'), ['read'])
   })
 
+  test('a chain reports the context and window of its latest step, not of its first session', async () => {
+    const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite')
+    const db = new DatabaseSync(backfillFile)
+    const t = Date.now() - 2_400_000
+    for (const [id, created, model, input] of [
+      ['ses_ctx_a', t, 'gpt-x', 10_000], ['ses_ctx_b', t + 30_000, 'claude-opus-5-5', 90_000],
+    ] as const) {
+      db.prepare(`INSERT INTO session_v2 VALUES (?, '/Users/test/projects/bf/ctx', ?, 0, ?, 0, 0, 0, ?, ?, NULL)`)
+        .run(id, JSON.stringify({ id: model }), input, created, created + 5_000)
+      db.prepare(`INSERT INTO session_message VALUES (?, ?, 'assistant', 1, ?, ?)`).run(
+        `msg_${id}`, id, created, JSON.stringify({ tokens: { input, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } })
+      )
+    }
+    db.close()
+    const { opencodeAdapter } = require('../src/watchers/opencode')
+    const { getContextWindow } = require('../src/pricing')
+    const sessions = await opencodeAdapter.pollSessions(0)
+    const chain = sessions.find((s: { sessionId: string }) => s.sessionId === 'ses_ctx_a')
+    assert.equal(chain.cost.context_used, 90_000)
+    assert.equal(chain.cost.context_window, getContextWindow('claude-opus-5-5'))
+  })
+
   test('a failed row insert does not drop the poll', async () => {
     const { dbOps } = require('../src/db')
     const { opencodeAdapter } = require('../src/watchers/opencode')

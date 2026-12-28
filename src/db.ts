@@ -519,9 +519,16 @@ const stmts = {
     WHERE id = @id
   `),
 
+  // OC part ids are globally unique: when a chained session gets its own row, its
+  // parts move there from the chain's master instead of being copied
+  moveOcEvent: db.prepare(`
+    UPDATE OR IGNORE events SET session_id = @session_id
+    WHERE external_id = @external_id AND session_id <> @session_id AND source = 'opencode'
+  `),
   insertOcEvent: db.prepare(`
     INSERT OR IGNORE INTO events (session_id, type, tool_name, ts, duration_ms, external_id, source)
-    VALUES (?, 'Done', ?, ?, ?, ?, 'opencode')
+    SELECT @session_id, 'Done', @tool_name, @ts, @duration_ms, @external_id, 'opencode'
+    WHERE NOT EXISTS (SELECT 1 FROM events WHERE external_id = @external_id)
   `),
 
   pairPost: db.prepare(`
@@ -1136,7 +1143,8 @@ export const dbOps = {
   },
 
   insertOcEvent(sessionId: string, toolName: string, ts: number, durationMs: number, externalId: string): void {
-    stmts.insertOcEvent.run(sessionId, toolName, ts, durationMs, externalId)
+    stmts.moveOcEvent.run({ session_id: sessionId, external_id: externalId })
+    stmts.insertOcEvent.run({ session_id: sessionId, tool_name: toolName, ts, duration_ms: durationMs, external_id: externalId })
   },
 
   insertSessionIfAbsent(s: SessionRow): void {

@@ -24,6 +24,7 @@ import { findProjectCwdForFile } from '../routes/helpers'
 import { hasOcV2, ocSessionTable } from './oc-schema'
 import { ocModelInfo } from './oc-catalog'
 import { getCachedGitInfo } from '../cache/projects-cache'
+import { logger } from '../logger'
 
 function openDb() {
   const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite')
@@ -292,7 +293,7 @@ function groupOcSessions<R extends {
     tokens_cache_read: number; tokens_cache_write: number
     time_created: number; time_updated: number
     time_busy?: number | null; time_idle?: number | null
-  }>(rows: R[]): R[] {
+  }>(rows: R[]): Array<R & { memberIds: string[] }> {
   const sorted = [...rows].sort((a, b) => a.time_created - b.time_created)
   const groups: Map<string, typeof rows> = new Map()
   const grouped = new Set<string>()
@@ -332,7 +333,7 @@ function groupOcSessions<R extends {
 
   // Flatten: return only master (first) rows, with aggregated cost/tokens
   return [...groups.values()].map(group => {
-    const master = { ...group[0] }
+    const master = { ...group[0], memberIds: group.map(s => s.id) }
     for (let k = 1; k < group.length; k++) {
       const s = group[k]
       master.cost              += s.cost
@@ -404,18 +405,25 @@ export const opencodeAdapter: PollableAdapter = {
       }>
 
       const grouped = groupOcSessions(rows)
-      // Build master lookup: original session id → master session id
-      const masterMap = new Map<string, string>()
-      for (let i = 0; i < rows.length; i++) {
-        const masterId = grouped.find(g => g.id === rows[i].id)?.id
-          ?? rows[i].id
-        masterMap.set(rows[i].id, masterId)
-      }
-
-      // Import tool events into the master session ID
-      for (const s of rows) {
-        const masterId = masterMap.get(s.id) ?? s.id
-        try { importToolEvents(db, s.id, masterId) } catch {}
+      // A session's tools go to its own row if it has one, else to its chain's master.
+      // Chains are regrouped on every poll, so the row is the only stable owner.
+      for (const master of grouped) {
+        try {
+          // events.session_id is a foreign key: on the first poll the daemon has not
+          // created the row yet, so without this the whole import fails.
+          // No cwd, same as onCostUpdate: its sub-agent heuristic matches by cwd and
+          // could link this session to a Claude Code one in the same directory.
+          dbOps.insertSessionIfAbsent({
+            id: master.id, source: 'opencode',
+            started_at: master.time_created, last_event_at: master.time_updated,
+          })
+          for (const memberId of master.memberIds) {
+            importToolEvents(db, memberId, dbOps.getSession(memberId) ? memberId : master.id)
+          }
+        } catch (err) {
+          // Costs below must still be reported when the import fails
+          logger.warn(`[opencode] Tool import failed for ${master.id}: ${(err as Error).message}`)
+        }
       }
 
       return grouped.map(row => {

@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, 'release/**', 'fix/**', 'feat/**']
+    # Other branches are tested by their PR. Running on both events doubled every job,
+    # and one macOS job without a free runner in either run blocks the merge.
+    branches: [main]
   pull_request:
     branches: [main]
 

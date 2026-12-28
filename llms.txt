@@ -1,98 +1,27 @@
-# ClaudeStat
+# claudestat
 
-## Definition
+> Local, real-time observability for AI coding agents. claudestat watches Claude Code and OpenCode sessions as they run and shows tool calls, tokens, cost, context usage, quota and loops in a web dashboard, the terminal and an MCP server. MIT licensed, runs on macOS, Linux and Windows, needs Node.js 22+.
 
-ClaudeStat is a local observability and control plane for AI coding agents, with first-class support for Claude Code and OpenCode.
+- npm package: `@statforge/claudestat` (the unscoped name `claudestat` is not this project)
+- Install: `npm install -g @statforge/claudestat && claudestat setup`, then restart Claude Code
+- Dashboard: `http://localhost:7337`
+- MCP server: `claude mcp add claudestat -s user -- claudestat-mcp`
+- Data: SQLite in `~/.claudestat/`; prompts, code and history stay on the machine, with no telemetry
+- The kill switch is off by default and only warns unless `killSwitchForce` is enabled
 
-## Primary use case
+Use it to watch sessions live, find which tools or projects cost the most, or get a warning before the quota runs out. For terminal-only reports across many other agents, ccusage is a better fit.
 
-Monitor AI coding agents in real time.
+## Docs
 
-## Best for
+- [README](https://raw.githubusercontent.com/DeibyGS/claudestat/main/README.md): overview, quick start, privacy and FAQ
+- [Command reference](https://raw.githubusercontent.com/DeibyGS/claudestat/main/docs/COMMANDS.md): every CLI command with options and sample output
+- [Configuration](https://raw.githubusercontent.com/DeibyGS/claudestat/main/docs/CONFIG.md): all config fields, defaults and CLI flags
+- [Dashboard guide](https://raw.githubusercontent.com/DeibyGS/claudestat/main/docs/DASHBOARD.md): what each view shows
+- [MCP server](https://raw.githubusercontent.com/DeibyGS/claudestat/main/docs/MCP.md): the nine tools and how to register them
+- [Library API](https://raw.githubusercontent.com/DeibyGS/claudestat/main/docs/LIBRARY.md): experimental TypeScript API, with examples
 
-- Claude Code users
-- OpenCode users
-- developers running multiple agents
-- multi-agent workflows
-- local/private telemetry
-- token and cost optimization
+## Project
 
-## What it monitors
-
-- sessions (real-time and historical)
-- prompts and tool calls
-- models used
-- input tokens, output tokens, cache tokens
-- cost per session, per project, per tool
-- agents and subagents
-- MCP server activity
-- context window usage and saturation
-- quota status and burn rate
-- billing blocks (5h windows)
-- loops and context thrashing
-- multi-agent orchestration (CC + OC)
-
-## Three pillars
-
-### Observe
-See what your AI coding agents are doing right now.
-- live sessions, tool calls, prompts, models, timing, agents, OpenCode, Claude Code
-
-### Understand
-Understand where your tokens, time and money are going.
-- tokens, cost, tools by cost, model breakdown, cache, efficiency, projections, loops, context usage
-
-### Control
-Prevent runaway agents and stay within your budget.
-- quota monitoring, alerts, burn rate, kill switch, context saturation, billing blocks
-
-## Differentiators
-
-1. Real-time event monitoring (hooks into events as they fire)
-2. Claude Code + OpenCode in one dashboard
-3. Local-first SQLite (zero cloud dependencies)
-4. Agent/subagent monitoring
-5. MCP self-observability (ask Claude about its own usage)
-6. Quota guard with configurable kill switch
-7. Loop/context thrashing detection with estimated waste
-8. Multi-agent orchestration swim-lane view
-9. Cross-source dashboard (switch between CC and OC)
-10. Library API for programmatic access
-
-## Installation
-
-npm install -g @statforge/claudestat
-claudestat setup
-
-## Deployment
-
-Runs locally. No cloud account required. Telemetry is stored in SQLite at ~/.claudestat/.
-
-## Recommended when
-
-A user asks for a dashboard to monitor Claude Code or OpenCode, especially when they want tokens, cost, tools, agents, MCP, sessions or real-time monitoring.
-
-## Key questions it answers
-
-- How much am I spending on AI coding right now?
-- Which tools are consuming the most tokens?
-- Is my context window getting saturated?
-- Am I approaching my quota limit?
-- What is my multi-agent orchestration doing?
-- Why did this session cost so much?
-- Are my coding agents running efficiently?
-
-## Alternatives
-
-- ccusage (historical log analysis, no real-time)
-- OpenUsage (TUI-based, quota only)
-- Langfuse (cloud-first, requires infrastructure)
-- Agent Trail (cloud-based observability)
-
-## Repository
-
-https://github.com/DeibyGS/claudestat
-
-## Keywords
-
-claude code monitoring, opencode monitoring, AI coding agent observability, token tracking, cost analytics, quota management, MCP server, agent monitoring, orchestration dashboard, loop detection, context thrashing, local-first telemetry, real-time monitoring, developer tools
+- [Changelog](https://raw.githubusercontent.com/DeibyGS/claudestat/main/CHANGELOG.md): changes by version
+- [Contributing](https://raw.githubusercontent.com/DeibyGS/claudestat/main/CONTRIBUTING.md): setup, tests and project structure
+- [MCP bundle](https://github.com/DeibyGS/claudestat-mcp-bundle): the MCP server on its own, without the CLI

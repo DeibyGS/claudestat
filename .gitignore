@@ -32,6 +32,7 @@ workflow.json
 .opencode/
 .engram/
 .claude/
+.worktrees/
 
 # ─── SDD specs (local-only design records) ──────────────────────────────────
 specs/

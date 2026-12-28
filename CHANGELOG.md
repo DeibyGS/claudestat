@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **README rewritten** — shorter, with a privacy section that lists every network request and new screenshots of the current dashboard
+- **`llms.txt` follows the llmstxt.org format** — summary first, then links to the Markdown docs
+- **Reproducible screenshots** — `scripts/demo/run.sh` captures the dashboard from fictional data on an isolated daemon
+
 ### Fixed
 
 - **Broken layout outside the Live view** — the tooltip wrapper stretched its content to 100%: totals spilled out of their cards in Top, tool names were cut off, and History and System rows wrapped

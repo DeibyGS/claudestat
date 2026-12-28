@@ -508,6 +508,115 @@ describe('opencode watcher — state and branch (S9)', () => {
   })
 })
 
+// ─── Tool backfill: sessions claudestat has never seen ───────────────────────
+
+describe('opencode watcher — tool backfill', () => {
+  const backfillFile = path.join(tmpDir, 'oc-backfill.db')
+
+  before(() => {
+    const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite')
+    const db = new DatabaseSync(backfillFile)
+    db.exec(`
+      CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT, model TEXT, cost REAL DEFAULT 0,
+        tokens_input INTEGER DEFAULT 0, tokens_output INTEGER DEFAULT 0, tokens_cache_read INTEGER DEFAULT 0,
+        tokens_cache_write INTEGER DEFAULT 0, time_created INTEGER, time_updated INTEGER, time_archived INTEGER);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT);
+    `)
+    const add = (id: string, dir: string, tool: string, created: number) => {
+      db.prepare(`INSERT INTO session_v2 VALUES (?, ?, ?, 0, 10, 10, 0, 0, ?, ?, NULL)`)
+        .run(id, dir, JSON.stringify({ id: 'gpt-x' }), created, created + 5_000)
+      db.prepare(`INSERT INTO session_message VALUES (?, ?, 'assistant', 1, ?, ?)`).run(
+        `msg_${id}`, id, created,
+        JSON.stringify({ content: [{ type: 'tool', id: 'c1', name: tool, state: { status: 'completed' }, time: { created } }] })
+      )
+    }
+    const t0 = Date.now() - 3_600_000
+    add('ses_bf_single', '/Users/test/projects/bf/single', 'read', t0)
+    // Same directory, created 30s apart and not overlapping → one conversation
+    add('ses_bf_first',  '/Users/test/projects/bf/chain', 'read',  t0 + 600_000)
+    add('ses_bf_second', '/Users/test/projects/bf/chain', 'write', t0 + 630_000)
+    db.close()
+    process.env.OPENCODE_DB = backfillFile
+  })
+
+  after(() => {
+    if (prevOpenCodeDb === undefined) delete process.env.OPENCODE_DB
+    else process.env.OPENCODE_DB = prevOpenCodeDb
+  })
+
+  const toolsOf = (id: string): string[] => {
+    const { dbOps } = require('../src/db')
+    return dbOps.getSessionEvents(id).map((e: { tool_name: string }) => e.tool_name)
+  }
+
+  test('the first poll stores the tools of a session with no row yet', async () => {
+    const { opencodeAdapter } = require('../src/watchers/opencode')
+    await opencodeAdapter.pollSessions(0)
+    assert.deepEqual(toolsOf('ses_bf_single'), ['read'])
+  })
+
+  test('tools of every session in a chain land on its first session', async () => {
+    const { opencodeAdapter } = require('../src/watchers/opencode')
+    await opencodeAdapter.pollSessions(0)
+    assert.deepEqual(toolsOf('ses_bf_first'), ['read', 'write'])
+    assert.deepEqual(toolsOf('ses_bf_second'), [])
+  })
+
+  test('a tool already stored under its own session is not copied to the chain', async () => {
+    // Live polling sees the second session alone and stores it under its own id;
+    // after a restart the backfill groups both sessions again.
+    const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite')
+    const db = new DatabaseSync(backfillFile)
+    const t = Date.now() - 1_200_000
+    for (const [id, created] of [['ses_bf_a', t], ['ses_bf_b', t + 30_000]] as const) {
+      db.prepare(`INSERT INTO session_v2 VALUES (?, '/Users/test/projects/bf/restart', ?, 0, 10, 10, 0, 0, ?, ?, NULL)`)
+        .run(id, JSON.stringify({ id: 'gpt-x' }), created, created + 5_000)
+      db.prepare(`INSERT INTO session_message VALUES (?, ?, 'assistant', 1, ?, ?)`).run(
+        `msg_${id}`, id, created,
+        JSON.stringify({ content: [{ type: 'tool', id: 'c1', name: id, state: { status: 'completed' }, time: { created } }] })
+      )
+    }
+    db.close()
+    const { opencodeAdapter } = require('../src/watchers/opencode')
+    await opencodeAdapter.pollSessions(t + 34_000)  // only ses_bf_b
+    await opencodeAdapter.pollSessions(0)
+    assert.deepEqual(toolsOf('ses_bf_b'), ['ses_bf_b'])
+    assert.deepEqual(toolsOf('ses_bf_a'), ['ses_bf_a'])
+  })
+
+  test('a chained session that becomes active again takes its tools back', async () => {
+    const { opencodeAdapter } = require('../src/watchers/opencode')
+    await opencodeAdapter.pollSessions(0)
+    assert.deepEqual(toolsOf('ses_bf_first'), ['read', 'write'])
+
+    const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite')
+    const db = new DatabaseSync(backfillFile)
+    const now = Date.now()
+    db.prepare(`UPDATE session_v2 SET time_updated = ? WHERE id = 'ses_bf_second'`).run(now)
+    db.prepare(`INSERT INTO session_message VALUES ('msg_late', 'ses_bf_second', 'assistant', 2, ?, ?)`).run(
+      now, JSON.stringify({ content: [{ type: 'tool', id: 'c2', name: 'bash', state: { status: 'completed' }, time: { created: now } }] })
+    )
+    db.close()
+
+    await opencodeAdapter.pollSessions(now)  // only ses_bf_second
+    await opencodeAdapter.pollSessions(0)    // restart: regrouped, must stay put
+    assert.deepEqual(toolsOf('ses_bf_second'), ['write', 'bash'])
+    assert.deepEqual(toolsOf('ses_bf_first'), ['read'])
+  })
+
+  test('a failed row insert does not drop the poll', async () => {
+    const { dbOps } = require('../src/db')
+    const { opencodeAdapter } = require('../src/watchers/opencode')
+    const original = dbOps.insertSessionIfAbsent
+    dbOps.insertSessionIfAbsent = () => { throw new Error('database is locked') }
+    try {
+      assert.ok((await opencodeAdapter.pollSessions(0)).length > 0)
+    } finally {
+      dbOps.insertSessionIfAbsent = original
+    }
+  })
+})
+
 // ─── live-tab-v2 T3: per-turn reasoning/compactions/timings from opencode.db (S5, S6) ──
 
 describe('opencode watcher — extractOcTurns (S5, S6)', () => {

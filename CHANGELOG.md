@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **OpenCode sessions no longer lose their tools** — the first poll after a start imports tool calls for sessions claudestat had not seen, and chained sessions keep the tools of every session in the chain
+
 ## [1.25.1] - 2026-12-29
 
 ### Changed

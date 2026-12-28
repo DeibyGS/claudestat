@@ -1,6 +1,6 @@
 import path from 'path'
 import { dbOps } from './db'
-import { PRICING } from './pricing'
+import { pricingFor } from './model-pricing'
 
 const WEEK_MS = 7 * 86_400_000
 const META_KEY = 'last_insight_at'
@@ -119,8 +119,9 @@ export function getUsageInsights(days = 7): UsageInsightsData {
 
   const cacheByModel = dbOps.getCacheReadByModel(days)
   const cacheSavings = cacheByModel.reduce((total, row) => {
-    const price = PRICING[row.model]?.cacheRead ?? 0.30 / 1_000_000
-    return total + row.cache_read * price
+    // Saving = full input price minus cache-read price (rates are USD per million tokens)
+    const price = pricingFor(row.model)
+    return total + row.cache_read * (price.input - price.cacheRead) / 1_000_000
   }, 0)
 
   return {

@@ -18,7 +18,7 @@ export function QuotaStrip({ quota }: { quota?: QuotaData }) {
     return (
       <div className="cs-quota" style={{ display: 'flex' }}>
         <span className="cs-plan">—</span>
-        <span style={{ fontSize: 11, color: 'var(--faint)' }}>Sin datos de cuota</span>
+        <span style={{ fontSize: 11, color: 'var(--faint)' }}>No quota data</span>
       </div>
     )
   }
@@ -41,18 +41,18 @@ export function QuotaStrip({ quota }: { quota?: QuotaData }) {
     const remaining = quota.cycleTokens * Math.max(0, 100 - quota.cyclePct) / quota.cyclePct
     const msToDeplete = (remaining / quota.burnRateTokensPerMin) * 60_000
     if (msToDeplete < resetMs) {
-      depletionNote = `Al ritmo actual agotas el ciclo en ${fmtDuration(msToDeplete)}, ${fmtDuration(resetMs - msToDeplete)} antes del reinicio`
+      depletionNote = `At this pace the cycle runs out in ${fmtDuration(msToDeplete)}, ${fmtDuration(resetMs - msToDeplete)} before it resets`
     }
   }
 
   return (
-    <div className="cs-quota" aria-label="Cuota del plan">
+    <div className="cs-quota" aria-label="Plan quota">
       <span className="cs-plan">{PLAN_LABEL[quota.detectedPlan] ?? quota.detectedPlan}</span>
 
       {hasCycleLimit && (
         <div className="cs-q cs-q-cycle">
           <div className="cs-q-top">
-            <span>Ciclo 5h · reinicia en <b>{fmtDuration(resetMs)}</b></span>
+            <span>5h cycle · resets in <b>{fmtDuration(resetMs)}</b></span>
             <b>{quota.cyclePct}%</b>
           </div>
           <div className="cs-meter">
@@ -63,16 +63,16 @@ export function QuotaStrip({ quota }: { quota?: QuotaData }) {
 
       {hasWeekly && (
         <div className="cs-q cs-q-week">
-          <div className="cs-q-top"><span>Semanal</span><b>{weeklyPct}%</b></div>
+          <div className="cs-q-top"><span>Weekly</span><b>{weeklyPct}%</b></div>
           <div className="cs-meter"><i style={{ width: `${weeklyPct}%`, background: meterColor(weeklyPct) }} /></div>
         </div>
       )}
 
       {models.length > 0 && (
         // Share of the week's estimated cost per model — what actually ate the quota
-        <div className="cs-q cs-q-models" aria-label="Modelos de la semana">
+        <div className="cs-q cs-q-models" aria-label="Models this week">
           <div className="cs-q-top">
-            <span>Modelos</span>
+            <span>Models</span>
             <span className="cs-q-legend">
               {models.map(m => <span key={m.model}>{modelLabel(m.model)} <b>{m.share}%</b></span>)}
             </span>
@@ -88,7 +88,7 @@ export function QuotaStrip({ quota }: { quota?: QuotaData }) {
 
       <div className="cs-q cs-q-rate">
         <div className="cs-q-top">
-          <span>Ritmo</span>
+          <span>Burn rate</span>
           <b>{quota.burnRateTokensPerMin > 0 ? `${fmtTok(quota.burnRateTokensPerMin)}/min` : '—'}</b>
         </div>
       </div>

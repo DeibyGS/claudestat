@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Broken layout outside the Live view** — the tooltip wrapper stretched its content to 100%: totals spilled out of their cards in Top, tool names were cut off, and History and System rows wrapped
+- **Quota strip was in Spanish** — it now matches the rest of the dashboard
+- **`claudestat config --help` showed wrong loop detection defaults** — they are 3 calls in 600 seconds
+
 ## [1.25.0] - 2026-12-22
 
 ### Added

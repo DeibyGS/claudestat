@@ -126,7 +126,7 @@ export function ProjectsView({ projects, activeProject, weeklyData = [], loading
 
       {/* KPI cards */}
       <div style={S.kpiRow}>
-        <Tip position="bottom" align="left" content={
+        <Tip block position="bottom" align="left" content={
           <div>
             <div style={{ color: '#e6edf3', fontWeight: 700, fontSize: 12, marginBottom: 4 }}>Projects</div>
             <div style={{ color: '#7d8590', fontSize: 10 }}>Detected in <code>~/.claude/projects/</code></div>
@@ -142,7 +142,7 @@ export function ProjectsView({ projects, activeProject, weeklyData = [], loading
             </div>
           </div>
         </Tip>
-        <Tip position="bottom" align="left" content={
+        <Tip block position="bottom" align="left" content={
           <div>
             <div style={{ color: '#3fb950', fontWeight: 700, fontSize: 12, marginBottom: 4 }}>Total cost</div>
             <div style={{ color: '#7d8590', fontSize: 10 }}>Sum of all API costs across all projects</div>
@@ -158,7 +158,7 @@ export function ProjectsView({ projects, activeProject, weeklyData = [], loading
             </div>
           </div>
         </Tip>
-        <Tip position="bottom" align="left" content={
+        <Tip block position="bottom" align="left" content={
           <div>
             <div style={{ color: '#79c0ff', fontWeight: 700, fontSize: 12, marginBottom: 4 }}>Total tokens</div>
             <div style={{ color: '#7d8590', fontSize: 10 }}>Input + Output + Cache read</div>
@@ -174,7 +174,7 @@ export function ProjectsView({ projects, activeProject, weeklyData = [], loading
             </div>
           </div>
         </Tip>
-        <Tip position="bottom" align="left" content={
+        <Tip block position="bottom" align="left" content={
           <div>
             <div style={{ color: '#e6edf3', fontWeight: 700, fontSize: 12, marginBottom: 4 }}>Sessions</div>
             <div style={{ color: '#7d8590', fontSize: 10 }}>Total recorded across all projects</div>
@@ -191,7 +191,7 @@ export function ProjectsView({ projects, activeProject, weeklyData = [], loading
           </div>
         </Tip>
         {withHandoff.length > 0 && (
-          <Tip position="bottom" align="left" content={
+          <Tip block position="bottom" align="left" content={
             <div>
               <div style={{ color: '#e6edf3', fontWeight: 700, fontSize: 12, marginBottom: 4 }}>Avg progress</div>
               <div style={{ color: '#7d8590', fontSize: 10 }}>Across {withHandoff.length} project{withHandoff.length !== 1 ? 's' : ''} with HANDOFF</div>

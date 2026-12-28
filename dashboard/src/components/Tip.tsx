@@ -13,17 +13,20 @@ import { createPortal } from 'react-dom'
  *   content  — contenido del tooltip (puede ser JSX)
  *   position — 'bottom' (por defecto) | 'top'
  *   align    — 'right' (por defecto) | 'left'
+ *   block    — fill the parent (grid tiles, full-width rows) instead of hugging the child
  */
 export function Tip({
   children,
   content,
   position = 'bottom',
   align = 'right',
+  block = false,
 }: {
   children:  React.ReactNode
   content:   React.ReactNode
   position?: 'top' | 'bottom'
   align?:    'left' | 'right'   // 'right' = tooltip abre hacia izquierda (default), 'left' = abre hacia derecha
+  block?:    boolean
 }) {
   const [hovered, setHovered] = useState(false)
   const triggerRef = useRef<HTMLSpanElement>(null)
@@ -53,7 +56,8 @@ export function Tip({
   return (
     <span
       ref={triggerRef}
-      style={{ position: 'relative', display: 'block', width: '100%', height: '100%' }}
+      // Hugs its child by default: a full-size wrapper stretches every badge, label and row it is used in
+      style={{ position: 'relative', flexShrink: 0, display: block ? 'block' : 'inline-flex' }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >

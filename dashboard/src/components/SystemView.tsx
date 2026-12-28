@@ -514,7 +514,7 @@ function ModesSection({ dist }: { dist: SystemConfig['modeDistribution'] }) {
             const n   = dist[mode.key]
             const p   = pct(n, dist.total)
             return (
-              <Tip key={mode.key} position="top" align="left" content={
+              <Tip key={mode.key} block position="top" align="left" content={
                 <div>
                   <div style={{ color: mode.color, fontWeight: 700, fontSize: 11, marginBottom: 3 }}>{mode.label}</div>
                   <div style={{ color: '#8b949e', fontSize: 10, lineHeight: 1.5 }}>

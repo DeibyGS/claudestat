@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.26.0] - 2026-12-29
+
 ### Fixed
 
 - **`claudestat config` ignored `--loop-threshold`, `--loop-window`, `--alias`, `--remove-alias` and `--webhook`** unless `--log-level` was passed too

@@ -1,6 +1,6 @@
 # claudestat
 
-> Local, real-time observability for AI coding agents. claudestat watches Claude Code and OpenCode sessions as they run and shows tool calls, tokens, cost, context usage, quota and loops in a web dashboard, the terminal and an MCP server. MIT licensed, runs on macOS, Linux and Windows, needs Node.js 22+.
+> Local, real-time observability for AI coding agents. claudestat watches Claude Code and OpenCode sessions as they run and shows tool calls, tokens, cost, context usage, quota and loops in a web dashboard, the terminal and an MCP server. MIT licensed, runs on macOS, Linux and Windows, needs Node.js 22.13+.
 
 - npm package: `@statforge/claudestat` (the unscoped name `claudestat` is not this project)
 - Install: `npm install -g @statforge/claudestat && claudestat setup`, then restart Claude Code

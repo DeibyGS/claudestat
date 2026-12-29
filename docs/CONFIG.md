@@ -27,6 +27,7 @@ Config is stored at `~/.claudestat/config.json`. You can view or edit it with `c
 | `loopWindowSecs` | number | `600` | Detection window in seconds |
 | `errorRunThreshold` | number | `3` | Consecutive identical tool errors that raise an `error_persistence` alert |
 | `projectAliases` | object | `{}` | `{"/path/to/repo": "MyApp"}` |
+| `contextWindowOverrides` | object | `{}` | Context window per model, in tokens: `{"model-name": 500000}` |
 | `webhookUrl` | string\|null | `null` | Webhook URL for external alerts (`null` = disabled) |
 | `retentionDays` | number | `0` | Delete events and turns older than this many days, once a day (0 = keep everything). Session totals are kept, but per-tool history before that date is gone |
 

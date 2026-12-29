@@ -140,7 +140,8 @@ $ claudestat config
   Session limit     OFF
   Kill switch mode  warn-only
   Log level         INFO
-  Loop detection    8 calls in 120s
+  Loop detection    3 calls in 600s
+  Retention         keep everything
   Webhook           off
 
   Cycle thresholds  70%, 85%, 95%
@@ -320,6 +321,8 @@ claudestat export json --from 2026-01-01 --to 2026-06-01 --output sessions.json
 | `--project <name>` | Filter by project path (case-insensitive substring) |
 | `--output <path>` | Write to file (default: stdout) |
 
+Exports at most 500 sessions.
+
 ---
 
 ## `claudestat share [session-id]`
@@ -335,7 +338,7 @@ claudestat share abc123 --format json --copy
 | Option | Description |
 |--------|-------------|
 | `--format <fmt>` | Output format: `ascii` (default) or `json` |
-| `--copy` | Copy output to clipboard (macOS only) |
+| `--copy` | Copy output to clipboard (macOS and Windows) |
 
 ---
 
@@ -394,8 +397,14 @@ Install or remove Claude Code hooks.
 
 ```
 claudestat install
+claudestat install --dry-run
 claudestat uninstall
 ```
+
+| `install` option | Description |
+|--------|-------------|
+| `--dry-run` | Show what would be installed without making changes |
+| `--json` | Output install status as JSON |
 
 ---
 

@@ -38,7 +38,6 @@ describe('schema migrations', () => {
   }
 
   const version = () => withDb(db => Number((db.prepare(`SELECT value FROM meta WHERE key = 'schema_version'`).get() as any).value))
-  const turnColumns = () => withDb(db => (db.prepare(`PRAGMA table_info(assistant_turns)`).all() as any[]).map(c => c.name))
   const schema = (file: string) => withDb(db => {
     const objects = db.prepare(`SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`).all() as any[]
     // column order depends on the upgrade path, so compare names only
@@ -87,13 +86,14 @@ describe('schema migrations', () => {
     breakV33(32)
     // CREATE TABLE compactions cannot run while an index holds that name
     withDb(db => db.exec(`CREATE INDEX compactions ON sessions(cwd)`))
-    const columnsBefore = turnColumns()
+    withDb(db => db.exec(`DROP INDEX idx_events_tool`))
+    const before = schema(dbPath)
 
     const failed = await start()
     assert.notEqual(failed.code, 0)
     assert.match(failed.stderr, /migration 33 failed.*not changed/i)
     assert.equal(version(), 32)
-    assert.deepEqual(turnColumns(), columnsBefore)
+    assert.deepEqual(schema(dbPath), before)
 
     withDb(db => db.exec(`DROP INDEX compactions`))
     const r = await start()
@@ -123,10 +123,23 @@ describe('schema migrations', () => {
     }
   })
 
-  test('a database from a newer claudestat keeps its version', async () => {
-    withDb(db => db.exec(`UPDATE meta SET value = '999' WHERE key = 'schema_version'`))
+  test('a database without project_path is complete after one start', async () => {
+    withDb(db => db.exec(`
+      DROP VIEW billable_sessions;
+      DROP INDEX idx_sessions_project;
+      ALTER TABLE sessions DROP COLUMN project_path;
+      UPDATE meta SET value = '34' WHERE key = 'schema_version'`))
+    const r = await start()
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(schema(dbPath), schema(template))
+  })
+
+  test('a database from a newer claudestat is left as it is', async () => {
+    withDb(db => db.exec(`DROP INDEX idx_events_tool; UPDATE meta SET value = '999' WHERE key = 'schema_version'`))
+    const before = schema(dbPath)
     const r = await start()
     assert.equal(r.code, 0, r.stderr)
     assert.equal(version(), 999)
+    assert.deepEqual(schema(dbPath), before)
   })
 })

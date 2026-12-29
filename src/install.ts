@@ -121,14 +121,8 @@ export async function runWizard(): Promise<boolean> {
       }
     }
 
-    // Paso 2: verificar versión de Node
-    const nodeMajor = parseInt(process.version.slice(1).split('.')[0], 10)
-    if (nodeMajor < 22) {
-      console.log(`\n⚠  Node.js ${process.version} detected — claudestat requires Node ≥ 22.`)
-      console.log('   Some features may not work correctly.\n')
-    } else {
-      console.log(`✓ Node.js ${process.version}`)
-    }
+    // Paso 2: versión de Node (require-node.ts ya rechazó las que no sirven)
+    console.log(`✓ Node.js ${process.version}`)
 
     // Paso 3: selección de plan
     const cfg = readConfig()

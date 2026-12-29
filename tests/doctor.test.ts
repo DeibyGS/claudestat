@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
+import { supportsNodeSqlite } from '../src/node-version'
 
 // NOTE: runDoctor() is a side-effectful async function that:
 //   - calls execSync('claude --version') and fetch('localhost:7337/health')
@@ -15,25 +16,9 @@ import os from 'os'
 // ─── Check 1: Node.js version ────────────────────────────────────────────────
 
 describe('doctor check — Node.js version', () => {
-  test('passes with current Node.js version (>= 18)', () => {
-    const nodeMajor = parseInt(process.versions.node.split('.')[0], 10)
-    assert.ok(nodeMajor >= 18, `Node.js ${process.versions.node} should be >= 18`)
-  })
-
-  test('version string parses to a valid integer', () => {
-    const nodeMajor = parseInt(process.versions.node.split('.')[0], 10)
-    assert.ok(!isNaN(nodeMajor), 'major version should be a number')
-    assert.ok(nodeMajor > 0, 'major version should be positive')
-  })
-
-  test('node >= 22 note says node:sqlite is supported', () => {
-    const nodeMajor = parseInt(process.versions.node.split('.')[0], 10)
-    // Mirror the note logic from doctor.ts
-    const note = nodeMajor >= 22 ? 'node:sqlite supported ✓'
-               : nodeMajor >= 18 ? 'Works — Node 22+ recommended for native node:sqlite'
-               : undefined
-    if (nodeMajor >= 22) assert.equal(note, 'node:sqlite supported ✓')
-    if (nodeMajor >= 18 && nodeMajor < 22) assert.ok(note?.includes('recommended'))
+  test('accepts only versions where node:sqlite needs no flag', () => {
+    for (const v of ['22.13.0', '22.17.0', '23.4.0', '24.0.0', '26.1.0']) assert.equal(supportsNodeSqlite(v), true, v)
+    for (const v of ['18.20.0', '20.19.0', '22.0.0', '22.12.0', '23.0.0', '23.3.0']) assert.equal(supportsNodeSqlite(v), false, v)
   })
 })
 

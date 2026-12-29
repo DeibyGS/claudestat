@@ -8,14 +8,17 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     name: Lint + Typecheck
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -26,8 +29,17 @@ jobs:
       - name: Type check (strict)
         run: npx tsc --noEmit
 
+      # vite build strips types without checking them, so the dashboard needs its own pass
+      - name: Install dashboard dependencies
+        run: npm ci
+        working-directory: dashboard
+
+      - name: Type check the dashboard
+        run: npx tsc --noEmit
+        working-directory: dashboard
+
   test:
-    name: Test (${{ matrix.os }})
+    name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
     needs: [lint]
     timeout-minutes: 15
     runs-on: ${{ matrix.os == 'macos-latest' && 'macos-15-intel' || matrix.os }}
@@ -38,9 +50,9 @@ jobs:
         node: ['22', '24']
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: ${{ matrix.node }}
           cache: 'npm'
@@ -79,11 +91,11 @@ jobs:
     timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.5.0'
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -103,8 +115,8 @@ jobs:
     needs: [test]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -113,8 +125,10 @@ jobs:
       - name: Install dashboard dependencies
         run: npm ci
         working-directory: dashboard
+      # Dependabot and fork PRs never receive this secret, so checking it there always fails
       - name: Validate NPM_TOKEN secret
-        uses: nick-fields/retry@v3
+        if: github.event_name == 'push'
+        uses: nick-fields/retry@ce71cc2ab81d554ebbe88c79ab5975992d79ba08 # v3
         with:
           timeout_minutes: 2
           max_attempts: 3
@@ -126,32 +140,27 @@ jobs:
             fi
             echo "✅ NPM_TOKEN is set"
       - name: Dry-run publish (packaging check)
-        uses: nick-fields/retry@v3
+        uses: nick-fields/retry@ce71cc2ab81d554ebbe88c79ab5975992d79ba08 # v3
         with:
           timeout_minutes: 5
           max_attempts: 3
           retry_wait_seconds: 10
           command: npm publish --dry-run
 
-  badge:
-    name: Tests badge
-    needs: [publish-check]
-    if: github.ref == 'refs/heads/main' && success()
+  # The only check that branch protection requires: jobs and matrix entries can be
+  # renamed without blocking every merge. A new job must be added to `needs`.
+  ci-passed:
+    name: CI passed
+    needs: [lint, test, binary, publish-check]
+    # always(): without it a failed dependency skips this job, and GitHub counts a
+    # skipped required check as passed
+    if: always()
     runs-on: ubuntu-latest
+    permissions: {}
     steps:
-      - name: Generate badge JSON artifact
+      - name: Every job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          mkdir -p badges
-          cat > badges/tests.json << 'EOF'
-          {
-            "schemaVersion": 1,
-            "label": "tests",
-            "message": "passing",
-            "color": "brightgreen"
-          }
-          EOF
-
-      - uses: actions/upload-artifact@v5
-        with:
-          name: tests-badge
-          path: badges/
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e 'all(.[]; .result == "success")' > /dev/null

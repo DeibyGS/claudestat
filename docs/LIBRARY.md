@@ -1,10 +1,10 @@
 # `@statforge/claudestat` — Programmatic Library API
 
-> **⚠️ @experimental (v1.13.0) — the public library surface may change in any minor or patch
-> release until v2.0.0.** Pin to exact versions (`"@statforge/claudestat": "1.13.0"`)
+> **⚠️ @experimental — the public library surface may change in any minor or patch
+> release until v2.0.0.** Pin to exact versions (`"@statforge/claudestat": "1.25.2"`)
 > until the API stabilizes.
 
-claudestat v1.13.0+ exposes a stable-ish TypeScript library entry in addition to the `claudestat` CLI.
+claudestat exposes a TypeScript library entry in addition to the `claudestat` CLI.
 You can now read sessions, tokens, costs, and intelligence signals programmatically — no `spawn`,
 no output parsing.
 
@@ -81,7 +81,7 @@ The daemon port resolves from (in priority order):
 1. `CLAUDESTAT_DAEMON_PORT` environment variable
 2. `readConfig().port` from `~/.claudestat/config.json` (default `7337`)
 
-## Available surface (v1.13.0)
+## Available surface
 
 **`dbOps` (read-only)** — 50+ query functions. A representative subset:
 `getSession`, `getLatestSession`, `getAllSessions(limit?)`,
@@ -95,12 +95,15 @@ type surface in `src/db.ts` (`dbOps`).
 **Pricing** — `findPricing`, `estimateCost`, `estimateTokensFromToolCounts`,
 `getContextWindow`, `MODEL_PRICING`, `KNOWN_CONTEXT_WINDOWS`, `PRICING`.
 
-**Intelligence** — `analyzeSession(events, cost?)`, `detectLoops`,
+**Intelligence** — `analyzeSession(events, costUsd)`, `detectLoops`,
+`detectErrorPersistence`, `normalizeToolInput`,
 `calcEfficiencyScore`, `detectExactRetries`, `computeErrorRate`, `computeFileChurn`,
 `detectSeqCycles`, `predictSaturation`, `analyzePatterns`.
 
 **Forecasting & quota** — `computeProjection(days?)`, `getWeeklyInsightData(days?)`,
 `getUsageInsights(days?)`, `computeQuota(forcePlan?)`.
+
+**MCP** — `createMcpServer(options?)`, to build an MCP server with your own tools.
 
 **Types** — `SessionRow`, `EventRow`, `BlockCostEntry`, `BillingBlock`, `DailyActivity`,
 `DailySummary`, `OrchRunRow`, `ModelPrice`, `ModelPricing`, `IntelligenceReport`, `LoopAlert`,
@@ -109,14 +112,13 @@ type surface in `src/db.ts` (`dbOps`).
 
 **Subpaths** —
 - `@statforge/claudestat` (default — see exports above)
-- `@statforge/claudestat/advanced` (same surface; reserved for divergence in v1.14.0)
+- `@statforge/claudestat/advanced` (same surface today)
 - `@statforge/claudestat/cli` (the `claudestat` executable)
 - `@statforge/claudestat/mcp` (the MCP stdio server)
 
-## Out-of-scope for v1.13.0
+## Not included
 
-- Async JSONL readers (`getAllBlockCostsForSession`, `getSessionPrompts`) — coming in v1.14.0
-- MCP server factory (`createMcpServer({tools?})`) — coming in v1.15.0
-- DB write-mutations surface — public surface stays read-only
+- Async JSONL readers (`getAllBlockCostsForSession`, `getSessionPrompts`)
+- Database writes: use `dbOps` for reading only, its write functions are not supported
 
-See the project roadmap in [`../HANDOFF.md`](../HANDOFF.md) for future plans.
+See the [roadmap](../ROADMAP.md) for future plans.

@@ -18,13 +18,13 @@ export default defineConfig({
     },
   },
   server: {
-    // En dev, proxy /stream y /sessions al daemon
-    proxy: {
-      '/stream':   'http://localhost:7337',
-      '/sessions': 'http://localhost:7337',
-      '/intelligence': 'http://localhost:7337',
-      '/health':   'http://localhost:7337',
-      '/event':    'http://localhost:7337',
-    }
+    // Dev only: every daemon route the dashboard calls. Keys match by prefix,
+    // so '/session' covers /session/:id. Anything missing here gets index.html back.
+    proxy: Object.fromEntries(
+      [
+        '/api', '/stream', '/session', '/prompts', '/projects', '/history', '/quota',
+        '/config', '/system-config', '/tool-status', '/claude-stats', '/cost-projection',
+      ].map(route => [route, 'http://localhost:7337']),
+    ),
   }
 })

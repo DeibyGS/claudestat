@@ -517,6 +517,41 @@ export interface OrchRunRow {
 
 // ─── Prepared statements (se compilan una vez al iniciar) ─────────────────────
 
+/**
+ * Tool ranking: each session's cost is split over its tools by share of calls.
+ * Reads billable_sessions, so a sub-agent already inside its parent's cost-state
+ * adds calls and duration but no cost.
+ */
+const topToolsSql = (orderBy: 'total_cost_usd' | 'count' | 'total_duration_ms') => `
+    WITH session_totals AS (
+      SELECT session_id, COUNT(*) AS total_done
+      FROM events WHERE type = 'Done' AND ts >= ? GROUP BY session_id
+    ),
+    tool_per_session AS (
+      SELECT e.session_id, e.tool_name,
+             COUNT(*) AS cnt,
+             COALESCE(SUM(e.duration_ms), 0) AS tool_dur
+      FROM events e
+      WHERE e.type = 'Done' AND e.tool_name IS NOT NULL AND e.ts >= ?
+      GROUP BY e.session_id, e.tool_name
+    )
+    SELECT
+      tps.tool_name,
+      COALESCE(s.source, 'claude-code')              AS source,
+      SUM(tps.cnt)                                   AS count,
+      SUM(tps.tool_dur)                              AS total_duration_ms,
+      SUM(CASE WHEN st.total_done > 0
+           THEN (tps.cnt * 1.0 / st.total_done) * s.billable_cost_usd
+           ELSE 0 END)                                AS total_cost_usd
+    FROM tool_per_session tps
+    JOIN session_totals st ON tps.session_id = st.session_id
+    JOIN billable_sessions s ON tps.session_id = s.id
+    WHERE (? = 'all' OR COALESCE(s.source, 'claude-code') = ?)
+    GROUP BY tps.tool_name, COALESCE(s.source, 'claude-code')
+    ORDER BY ${orderBy} DESC
+    LIMIT ?
+  `
+
 const stmts = {
   upsertSession: db.prepare(`
     INSERT INTO sessions (id, cwd, started_at, last_event_at, source)
@@ -881,95 +916,9 @@ const stmts = {
     LIMIT 16
   `),
 
-  getTopToolsByCost: db.prepare(`
-    WITH session_totals AS (
-      SELECT session_id, COUNT(*) AS total_done
-      FROM events WHERE type = 'Done' AND ts >= ? GROUP BY session_id
-    ),
-    tool_per_session AS (
-      SELECT e.session_id, e.tool_name,
-             COUNT(*) AS cnt,
-             COALESCE(SUM(e.duration_ms), 0) AS tool_dur
-      FROM events e
-      WHERE e.type = 'Done' AND e.tool_name IS NOT NULL AND e.ts >= ?
-      GROUP BY e.session_id, e.tool_name
-    )
-    SELECT
-      tps.tool_name,
-      COALESCE(s.source, 'claude-code')              AS source,
-      SUM(tps.cnt)                                   AS count,
-      SUM(tps.tool_dur)                              AS total_duration_ms,
-      SUM(CASE WHEN st.total_done > 0
-           THEN (tps.cnt * 1.0 / st.total_done) * s.total_cost_usd
-           ELSE 0 END)                                AS total_cost_usd
-    FROM tool_per_session tps
-    JOIN session_totals st ON tps.session_id = st.session_id
-    JOIN sessions s ON tps.session_id = s.id
-    WHERE (? = 'all' OR COALESCE(s.source, 'claude-code') = ?)
-    GROUP BY tps.tool_name, COALESCE(s.source, 'claude-code')
-    ORDER BY total_cost_usd DESC
-    LIMIT ?
-  `),
-
-  getTopToolsByCount: db.prepare(`
-    WITH session_totals AS (
-      SELECT session_id, COUNT(*) AS total_done
-      FROM events WHERE type = 'Done' AND ts >= ? GROUP BY session_id
-    ),
-    tool_per_session AS (
-      SELECT e.session_id, e.tool_name,
-             COUNT(*) AS cnt,
-             COALESCE(SUM(e.duration_ms), 0) AS tool_dur
-      FROM events e
-      WHERE e.type = 'Done' AND e.tool_name IS NOT NULL AND e.ts >= ?
-      GROUP BY e.session_id, e.tool_name
-    )
-    SELECT
-      tps.tool_name,
-      COALESCE(s.source, 'claude-code')              AS source,
-      SUM(tps.cnt)                                   AS count,
-      SUM(tps.tool_dur)                              AS total_duration_ms,
-      SUM(CASE WHEN st.total_done > 0
-           THEN (tps.cnt * 1.0 / st.total_done) * s.total_cost_usd
-           ELSE 0 END)                                AS total_cost_usd
-    FROM tool_per_session tps
-    JOIN session_totals st ON tps.session_id = st.session_id
-    JOIN sessions s ON tps.session_id = s.id
-    WHERE (? = 'all' OR COALESCE(s.source, 'claude-code') = ?)
-    GROUP BY tps.tool_name, COALESCE(s.source, 'claude-code')
-    ORDER BY count DESC
-    LIMIT ?
-  `),
-
-  getTopToolsByDuration: db.prepare(`
-    WITH session_totals AS (
-      SELECT session_id, COUNT(*) AS total_done
-      FROM events WHERE type = 'Done' AND ts >= ? GROUP BY session_id
-    ),
-    tool_per_session AS (
-      SELECT e.session_id, e.tool_name,
-             COUNT(*) AS cnt,
-             COALESCE(SUM(e.duration_ms), 0) AS tool_dur
-      FROM events e
-      WHERE e.type = 'Done' AND e.tool_name IS NOT NULL AND e.ts >= ?
-      GROUP BY e.session_id, e.tool_name
-    )
-    SELECT
-      tps.tool_name,
-      COALESCE(s.source, 'claude-code')              AS source,
-      SUM(tps.cnt)                                   AS count,
-      SUM(tps.tool_dur)                              AS total_duration_ms,
-      SUM(CASE WHEN st.total_done > 0
-           THEN (tps.cnt * 1.0 / st.total_done) * s.total_cost_usd
-           ELSE 0 END)                                AS total_cost_usd
-    FROM tool_per_session tps
-    JOIN session_totals st ON tps.session_id = st.session_id
-    JOIN sessions s ON tps.session_id = s.id
-    WHERE (? = 'all' OR COALESCE(s.source, 'claude-code') = ?)
-    GROUP BY tps.tool_name, COALESCE(s.source, 'claude-code')
-    ORDER BY total_duration_ms DESC
-    LIMIT ?
-  `),
+  getTopToolsByCost:     db.prepare(topToolsSql('total_cost_usd')),
+  getTopToolsByCount:    db.prepare(topToolsSql('count')),
+  getTopToolsByDuration: db.prepare(topToolsSql('total_duration_ms')),
 
   getToolCountsBySession: db.prepare(`
     SELECT tool_name, COUNT(*) AS count

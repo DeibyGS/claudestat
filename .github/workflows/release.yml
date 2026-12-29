@@ -123,75 +123,9 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   binary:
-    name: Build binary (${{ matrix.target.name }})
+    name: Binary
     needs: gate
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        target:
-          - { name: macos-arm64, os: macos-latest, bun-target: bun-darwin-arm64 }
-          - { name: macos-x64,   os: macos-latest, bun-target: bun-darwin-x64 }
-          - { name: linux-x64,   os: ubuntu-latest, bun-target: bun-linux-x64 }
-          - { name: linux-arm64, os: ubuntu-latest, bun-target: bun-linux-arm64 }
-          - { name: win-x64,     os: windows-latest, bun-target: bun-windows-x64 }
-
-    runs-on: ${{ matrix.target.os }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - run: npm ci
-
-      - name: Install dashboard dependencies
-        run: npm ci
-        working-directory: dashboard
-
-      - name: Build TypeScript + dashboard
-        run: npm run build
-
-      - name: Copy dashboard dist
-        run: |
-          mkdir -p dist/dashboard
-          cp -r dashboard/dist/* dist/dashboard/
-        shell: bash
-
-      - name: Build binary with Bun
-        run: |
-          mkdir -p bin
-          bun build --compile \
-            --target ${{ matrix.target.bun-target }} \
-            --outfile ./bin/claudestat-${{ matrix.target.name }} \
-            ./dist/index.js
-        shell: bash
-
-      - name: Verify binary exists
-        shell: bash
-        run: |
-          binary_path="./bin/claudestat-${{ matrix.target.name }}"
-          if [ "${{ matrix.target.os }}" = "windows-latest" ]; then
-            binary_path="${binary_path}.exe"
-          fi
-          if [ ! -f "$binary_path" ]; then
-            echo "❌ Binary not found: $binary_path"
-            exit 1
-          fi
-          file_size=$(wc -c < "$binary_path")
-          echo "✅ Binary size: $file_size bytes"
-
-      - name: Upload binary artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: claudestat-${{ matrix.target.name }}
-          path: ./bin/claudestat-${{ matrix.target.name }}*
+    uses: ./.github/workflows/binaries.yml
 
   verify:
     name: Verify npm version matches the tag

@@ -1,0 +1,77 @@
+name: Binaries
+
+# Called by release.yml. On a PR it runs only when the binary build itself changes;
+# ci.yml covers every other change with the Linux binary.
+on:
+  workflow_call:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/build-binary.ts'
+      - 'scripts/binary-entry.ts'
+      - '.github/workflows/binaries.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  binary:
+    name: Build and run (${{ matrix.target.name }})
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each binary is built where it can run. macos-x64 runs under Rosetta: Intel runners are scarce
+        target:
+          - { name: macos-arm64, os: macos-latest }
+          - { name: macos-x64,   os: macos-latest }
+          - { name: linux-x64,   os: ubuntu-latest }
+          - { name: linux-arm64, os: ubuntu-24.04-arm }
+          - { name: win-x64,     os: windows-latest, ext: .exe }
+    runs-on: ${{ matrix.target.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      BINARY: bin/claudestat-${{ matrix.target.name }}${{ matrix.target.ext }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - run: npm ci
+
+      - name: Install dashboard dependencies
+        run: npm ci
+        working-directory: dashboard
+
+      - name: Build
+        run: bun run scripts/build-binary.ts --target ${{ matrix.target.name }}
+
+      # The package files are moved away first: a binary that reads them from the build
+      # folder works here and fails on every other computer
+      - name: Run it without the package files
+        run: |
+          rm -rf dist dashboard/dist hooks
+          VERSION="$(node -p "require('./package.json').version")"
+          mv package.json "$RUNNER_TEMP/package.json"
+          FOUND="$("$BINARY" --version | head -1 | tr -d '\r')"
+          mv "$RUNNER_TEMP/package.json" package.json
+          echo "binary=$FOUND  package.json=$VERSION"
+          [ "$FOUND" = "$VERSION" ]
+
+      - name: First install, end to end
+        run: CLAUDESTAT_BINARY="$BINARY" node --require tsx/cjs tests/setup-e2e.test.ts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: claudestat-${{ matrix.target.name }}
+          path: ${{ env.BINARY }}
+          if-no-files-found: error

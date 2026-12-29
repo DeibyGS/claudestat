@@ -73,6 +73,31 @@ jobs:
       - name: Test
         run: npm test
 
+  binary:
+    name: Linux binary
+    needs: [lint]
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - name: Install dashboard dependencies
+        run: npm ci
+        working-directory: dashboard
+      - name: Build
+        run: bun run scripts/build-binary.ts --target linux-x64
+      - name: First install, end to end
+        run: |
+          rm -rf dist dashboard/dist hooks
+          CLAUDESTAT_BINARY=bin/claudestat-linux-x64 node --require tsx/cjs tests/setup-e2e.test.ts
+
   publish-check:
     name: Publish dry-run
     needs: [test]

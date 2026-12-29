@@ -15,7 +15,7 @@ Config is stored at `~/.claudestat/config.json`. You can view or edit it with `c
 | `weeklyWarnThresholds` | number[] | `[50, 75, 90]` | Weekly alert levels |
 | `resetReminderMins` | number | `10` | Minutes before cycle reset reminder (0 = disabled) |
 | `sessionCostLimitUsd` | number | `0` | Alert when session exceeds this cost (0 = disabled) |
-| `plan` | string\|null | `null` | Force plan: `"pro"`, `"max5"`, `"max20"`, or `null` (auto) |
+| `plan` | string\|null | `null` | Force plan: `"free"`, `"pro"`, `"max5"`, `"max20"`, `"team"`, `"enterprise"`, or `null` (auto) |
 | `alertsEnabled` | boolean | `true` | Master switch for cycle + weekly + reset alerts |
 | `reportsEnabled` | boolean | `false` | Enable automatic weekly reports |
 | `reportFrequency` | string | `"weekly"` | Report frequency: `"weekly"`, `"biweekly"`, `"monthly"` |

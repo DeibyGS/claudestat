@@ -21,7 +21,7 @@ import { runInstall, runWizard, uninstallHooks } from './install'
 import { uninstallService } from './service'
 import { runExport } from './export'
 import { runShare } from './share'
-import { readConfig, writeConfig }      from './config'
+import { readConfig, VALID_PLANS, validateConfig, writeConfig } from './config'
 import type { ClaudestatConfig }        from './config'
 import { runDoctor }                    from './doctor'
 import { runRoast }                  from './roast'
@@ -497,7 +497,7 @@ program
   .description('View or edit configuration (~/.claudestat/config.json)')
   .option('--kill-switch <bool>',   'Enable/disable kill switch: true|false')
   .option('--threshold <number>',   'Quota percentage to trigger the kill switch (default: 95)')
-  .option('--plan <plan>',          'Force plan detection: pro|max5|max20|auto')
+  .option('--plan <plan>',          'Force plan detection: free|pro|max5|max20|team|enterprise|auto')
   .option('--alerts <bool>',        'Enable/disable daemon rate limit alerts: true|false')
   .option('--session-limit <usd>',  'Alert when a session exceeds this cost in USD (0 = disabled)')
   .option('--kill-switch-force <bool>', 'Hard-block on kill switch instead of warning: true|false')
@@ -521,11 +521,11 @@ program
       else console.warn('  ⚠️  threshold must be a number between 1 and 100')
     }
     if (opts.plan !== undefined) {
-      if (['pro', 'max5', 'max20', 'auto'].includes(opts.plan)) {
+      if (opts.plan === 'auto' || VALID_PLANS.has(opts.plan)) {
         cfg.plan = opts.plan === 'auto' ? null : opts.plan as ClaudestatConfig['plan']
         changed = true
       } else {
-        console.warn('  ⚠️  plan must be: pro | max5 | max20 | auto')
+        console.warn('  ⚠️  plan must be: free | pro | max5 | max20 | team | enterprise | auto')
       }
     }
     if (opts.alerts !== undefined) {
@@ -546,7 +546,8 @@ program
         cfg.logLevel = opts.logLevel as ClaudestatConfig['logLevel']
         changed = true
       } else {
-      console.warn('  ⚠️  log-level must be: debug | info | warn | error')
+        console.warn('  ⚠️  log-level must be: debug | info | warn | error')
+      }
     }
     if (opts.loopThreshold !== undefined) {
       const v = parseInt(opts.loopThreshold, 10)
@@ -579,9 +580,10 @@ program
       changed = true
     }
     if (opts.webhook !== undefined) {
-      cfg.webhookUrl = opts.webhook === 'off' ? null : opts.webhook
-      changed = true
-    }
+      const url = opts.webhook === 'off' ? null : opts.webhook
+      // Same rule as the API: an invalid stored URL would also block saving from the dashboard
+      if (validateConfig({ webhookUrl: url }) === null) { cfg.webhookUrl = url; changed = true }
+      else console.warn('  ⚠️  webhook must be an http:// or https:// URL, or "off"')
     }
 
     if (changed) {

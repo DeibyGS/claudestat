@@ -94,15 +94,9 @@ db.exec(`
   );
 `)
 
-// Índices para acelerar las subqueries de getRecentSessions (N+3 pattern)
-try { db.exec(`CREATE INDEX IF NOT EXISTS idx_events_session_type ON events(session_id, type)`) } catch {}
-try { db.exec(`CREATE INDEX IF NOT EXISTS idx_events_tool       ON events(session_id, tool_name)`) } catch {}
-try { db.exec(`CREATE INDEX IF NOT EXISTS idx_sessions_started  ON sessions(started_at DESC)`) } catch {}
-try { db.exec(`CREATE INDEX IF NOT EXISTS idx_sessions_project  ON sessions(project_path)`) } catch {}
-
 // ─── Schema migrations ─────────────────────────────────────────────────────────
 // Tracked by meta.schema_version. All pending migrations run in one transaction:
-// they all land or none does. Up to v34 every statement must be safe to run again
+// they all land or none does. Up to v35 every statement must be safe to run again
 // (see REPAIR_VERSION); later migrations run exactly once.
 // Statements are split on ";", so no literal or SQL comment may contain one.
 
@@ -274,6 +268,14 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
   // live-polish S7: JSON array of paths edited by successful Edit/MultiEdit/Write;
   // NULL when the source has no patch data (OpenCode).
   { version: 34, sql: `ALTER TABLE assistant_turns ADD COLUMN files_touched TEXT` },
+  // The repair pass (see REPAIR_VERSION). These indexes speed up getRecentSessions;
+  // they come last because an old database gets project_path from v1.
+  { version: 35, sql: `
+    CREATE INDEX IF NOT EXISTS idx_events_session_type ON events(session_id, type);
+    CREATE INDEX IF NOT EXISTS idx_events_tool         ON events(session_id, tool_name);
+    CREATE INDEX IF NOT EXISTS idx_sessions_started    ON sessions(started_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_sessions_project    ON sessions(project_path)
+  ` },
 ]
 
 /**
@@ -281,7 +283,7 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
  * with an older version may lack any piece. Those replay every migration once.
  */
 const REPAIR_VERSION = 35
-const LATEST_VERSION = Math.max(REPAIR_VERSION, ...MIGRATIONS.map(m => m.version))
+const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version
 
 function schemaVersion(): number {
   const row = db.prepare(`SELECT value FROM meta WHERE key = 'schema_version'`).get() as { value: string } | undefined

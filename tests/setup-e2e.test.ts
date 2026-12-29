@@ -10,8 +10,11 @@ import { spawn, spawnSync } from 'child_process'
 // Runs the compiled CLI the way a user does, in a throwaway home. Needs `npx tsc`:
 // the daemon it spawns has no TypeScript loader.
 const CLI = path.join(__dirname, '..', 'dist', 'index.js')
+// With CLAUDESTAT_BINARY=<path>, the same install runs on a standalone binary
+const BINARY = process.env.CLAUDESTAT_BINARY && path.resolve(process.env.CLAUDESTAT_BINARY)
+const [EXE, PRE]: [string, string[]] = BINARY ? [BINARY, []] : [process.execPath, [CLI]]
 
-describe('first install, end to end', { skip: !fs.existsSync(CLI) && 'dist/ is not built' }, () => {
+describe('first install, end to end', { skip: !BINARY && !fs.existsSync(CLI) && 'dist/ is not built' }, () => {
   let home = '', port = 0, env: NodeJS.ProcessEnv = {}
 
   before(async () => {
@@ -32,6 +35,9 @@ describe('first install, end to end', { skip: !fs.existsSync(CLI) && 'dist/ is n
       type: 'assistant', timestamp: new Date().toISOString(), cwd: project,
       message: { id: 'm1', model: 'claude-opus-5-6', content: [], usage: { input_tokens: 10, output_tokens: 10 } },
     }) + '\n')
+    fs.mkdirSync(path.join(home, 'hostile'))
+    fs.writeFileSync(path.join(home, 'hostile', 'bunfig.toml'), 'preload = ["./missing.ts"]\n')
+    fs.writeFileSync(path.join(home, 'hostile', '.env'), 'CLAUDESTAT_DATA_DIR=/nowhere\n')
     port = await new Promise<number>(resolve => {
       const s = net.createServer().listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => resolve(p)) })
     })
@@ -43,9 +49,14 @@ describe('first install, end to end', { skip: !fs.existsSync(CLI) && 'dist/ is n
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   })
 
-  const cli  = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args], { env, encoding: 'utf8', timeout: 90_000 })
+  const cli  = (...args: string[]) => spawnSync(EXE, [...PRE, ...args], { env, encoding: 'utf8', timeout: 90_000 })
   const get  = async (url: string) => (await fetch(`http://127.0.0.1:${port}${url}`)).json() as any
-  const hook = (type: string, payload: object) => spawnSync(process.execPath, [path.join(home, '.claudestat', 'hooks', 'event.js'), type], { env, input: JSON.stringify(payload), encoding: 'utf8' })
+  // Runs in a project whose Bun files must not affect a binary, and finds the data dir by itself
+  const hook = (type: string, payload: object) => {
+    const script = path.join(home, '.claudestat', 'hooks', 'event.js')
+    const { CLAUDESTAT_DATA_DIR: _, ...hookEnv } = env
+    return spawnSync(EXE, [...(BINARY ? ['hook'] : []), script, type], { cwd: path.join(home, 'hostile'), env: hookEnv, input: JSON.stringify(payload), encoding: 'utf8' })
+  }
   const until = async (check: () => Promise<boolean>, ms = 20_000) => {
     for (const end = Date.now() + ms; Date.now() < end;) {
       if (await check().catch(() => false)) return true
@@ -66,7 +77,7 @@ describe('first install, end to end', { skip: !fs.existsSync(CLI) && 'dist/ is n
 
     // Not spawnSync: it would block the server above
     const r = await new Promise<{ status: number | null; output: string }>(resolve => {
-      const child = spawn(process.execPath, [CLI, 'setup', '--no-service', '--port', String(port)], { env, timeout: 90_000, stdio: ['ignore', 'pipe', 'pipe'] })
+      const child = spawn(EXE, [...PRE, 'setup', '--no-service', '--port', String(port)], { env, timeout: 90_000, stdio: ['ignore', 'pipe', 'pipe'] })
       let output = ''
       child.stdout.on('data', d => { output += d })
       child.stderr.on('data', d => { output += d })
@@ -79,6 +90,39 @@ describe('first install, end to end', { skip: !fs.existsSync(CLI) && 'dist/ is n
     const settings = JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'))
     assert.deepEqual(Object.keys(settings.hooks).sort(), ['PostToolUse', 'PreToolUse', 'SessionStart', 'Stop'])
     assert.equal((await get('/config')).plan, null)
+    const script = path.join(home, '.claudestat', 'hooks', 'event.js')
+    assert.deepEqual(settings.hooks.Stop[0].hooks[0], BINARY
+      ? { type: 'command', command: BINARY, args: ['hook', script, 'Stop'] }
+      : { type: 'command', command: `node "${script}" Stop` })
+  })
+
+  test('the CLI knows its version and the daemon serves the dashboard', async () => {
+    const { version } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'))
+    assert.equal(cli('--version').stdout.split('\n')[0], version)
+    const page = await (await fetch(`http://127.0.0.1:${port}/`)).text()
+    const script = page.match(/src="([^"]+\.js)"/)?.[1]
+    assert.ok(script, page.slice(0, 200))
+    assert.match((await fetch(`http://127.0.0.1:${port}${script}`)).headers.get('content-type') ?? '', /javascript/)
+  })
+
+  test('a binary restores damaged package files', { skip: !BINARY && 'binary only' }, () => {
+    const runtime = path.join(home, '.claudestat', 'runtime')
+    const pkg = path.join(runtime, fs.readdirSync(runtime)[0], 'package.json')
+    fs.writeFileSync(pkg, '')
+    assert.equal(cli('--version').status, 0)
+    assert.ok(fs.statSync(pkg).size > 0)
+  })
+
+  test('the MCP server answers', async () => {
+    const server = spawn(EXE, BINARY ? ['mcp'] : [path.join(path.dirname(CLI), 'mcp-server.js')], { env, stdio: ['pipe', 'pipe', 'ignore'] })
+    try {
+      const answer = new Promise<string>(resolve => { let out = ''; server.stdout.on('data', d => { out += d; if (out.includes('\n')) resolve(out) }) })
+      server.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } }) + '\n')
+      const out = await Promise.race([answer, new Promise<string>(r => setTimeout(() => r('no answer'), 15_000).unref())])
+      assert.match(out, /"serverInfo":\{"name":"claudestat"/)
+    } finally {
+      server.kill('SIGKILL')
+    }
   })
 
   test('scanning a project does not write in it', async () => {
@@ -129,7 +173,7 @@ describe('first install, end to end', { skip: !fs.existsSync(CLI) && 'dist/ is n
   test('the watchdog restarts a crashed daemon twice, and stop ends both', async () => {
     assert.equal(cli('stop').status, 0)
     assert.ok(await until(async () => !(await get('/health').then(() => true, () => false))))
-    const watchdog = spawn(process.execPath, [CLI, 'start'], { env: { ...env, CLAUDESTAT_WATCHDOG: '1' }, stdio: 'ignore' })
+    const watchdog = spawn(EXE, [...PRE, 'start'], { env: { ...env, CLAUDESTAT_WATCHDOG: '1' }, stdio: 'ignore' })
     const exited = new Promise(resolve => watchdog.on('exit', resolve))
     try {
       let previous = 0
@@ -139,7 +183,7 @@ describe('first install, end to end', { skip: !fs.existsSync(CLI) && 'dist/ is n
         if (i < 2) process.kill(previous, 'SIGKILL')
       }
       // A second watchdog must give up instead of retrying against a taken port
-      assert.equal(spawnSync(process.execPath, [CLI, 'start'], { env: { ...env, CLAUDESTAT_WATCHDOG: '1' }, timeout: 20_000 }).status, 3)
+      assert.equal(spawnSync(EXE, [...PRE, 'start'], { env: { ...env, CLAUDESTAT_WATCHDOG: '1' }, timeout: 20_000 }).status, 3)
       // Stop while it waits to relaunch: no daemon is up to receive the request
       process.kill(previous, 'SIGKILL')
       await until(async () => !(await get('/health').then(() => true, () => false)))

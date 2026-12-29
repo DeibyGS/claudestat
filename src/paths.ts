@@ -17,16 +17,36 @@ import fs   from 'fs'
 
 const isWin = process.platform === 'win32'
 
-// ─── Binary detection ──────────────────────────────────────────────────────────
+// ─── Standalone binary and package files ───────────────────────────────────────
 
 /**
- * Detecta si claudestat está corriendo como binario standalone (Bun compile)
- * vs desde npm (node dist/index.js).
+ * True in a standalone binary (scripts/build-binary.ts): its script lives in Bun's virtual
+ * filesystem. The interpreter's name proves nothing: distros ship node-22, nodejs…
  */
 export function isBinary(): boolean {
-  const arg1 = process.argv[1] ?? ''
-  return !arg1.includes('node_modules') && !arg1.includes('dist/index.js')
-    && !arg1.includes('tsx') && arg1.includes('claudestat')
+  return /^(\/\$bunfs\/|[a-z]:[\\/]~bun[\\/])/i.test(process.argv[1] ?? '')
+}
+
+let packageRoot = path.join(__dirname, '..')
+
+/** Folder with package.json, hooks/ and dashboard/dist/. A binary unpacks them and sets it at startup. */
+export function getPackageRoot(): string {
+  return packageRoot
+}
+
+export function setPackageRoot(dir: string): void {
+  packageRoot = dir
+}
+
+export function getPackageVersion(): string {
+  return JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version
+}
+
+/** What to tell the user to run or open to get another version. */
+export function installHint(): string {
+  return isBinary()
+    ? 'Download it from https://github.com/DeibyGS/claudestat/releases/latest'
+    : 'npm install -g @statforge/claudestat'
 }
 
 /** Daemon exit code for "another process has the port": restarting cannot fix it. */
@@ -37,52 +57,18 @@ export const EXIT_PORT_IN_USE = 3
  * the script; a compiled binary is its own executable (argv[1] is a virtual path).
  */
 export function selfCommand(...cliArgs: string[]): { command: string; args: string[] } {
-  // Bun's virtual filesystem. The interpreter's name proves nothing: distros ship node-22, nodejs…
-  const compiled = /^(\/\$bunfs\/|[a-z]:[\\/]~bun[\\/])/i.test(process.argv[1] ?? '')
-  return { command: process.execPath, args: compiled ? cliArgs : [process.argv[1], ...cliArgs] }
+  return { command: process.execPath, args: isBinary() ? cliArgs : [process.argv[1], ...cliArgs] }
 }
 
-/**
- * Retorna el directorio base del binario o del proyecto.
- * En binario: directorio donde está el ejecutable.
- * En npm: root del proyecto (unimos dist/..).
- */
-export function getBinaryDir(): string {
-  if (isBinary()) {
-    return path.dirname(process.argv[1])
-  }
-  return path.join(__dirname, '..')
-}
-
-/**
- * Retorna el directorio del dashboard build (dashboard/dist/).
- * En binario: busca relativo al binario o en CLAUDESTAT_DATA_DIR.
- * En npm: usa __dirname para encontrar dist/.
- */
+/** Folder of the built dashboard. */
 export function getDashboardDir(): string {
-  if (isBinary()) {
-    const candidates = [
-      path.join(getBinaryDir(), 'dashboard'),
-      path.join(getClaudestatDir(), 'dashboard'),
-      path.join(getBinaryDir(), '..', 'dashboard', 'dist'),
-    ]
-    for (const c of candidates) {
-      if (fs.existsSync(path.join(c, 'index.html'))) return c
-    }
-  }
-
-  const defaultPath = path.join(__dirname, '..', 'dashboard', 'dist')
-  if (fs.existsSync(path.join(defaultPath, 'index.html'))) return defaultPath
-
-  const fallbackCandidates = [
+  const packaged = path.join(packageRoot, 'dashboard', 'dist')
+  const candidates = [
+    packaged,
     path.join(process.cwd(), 'dashboard', 'dist'),
     path.join(getClaudestatDir(), 'dashboard'),
   ]
-  for (const c of fallbackCandidates) {
-    if (fs.existsSync(path.join(c, 'index.html'))) return c
-  }
-
-  return defaultPath
+  return candidates.find(c => fs.existsSync(path.join(c, 'index.html'))) ?? packaged
 }
 
 // ─── Claude Code data directory ────────────────────────────────────────────────

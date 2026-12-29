@@ -2,7 +2,7 @@ import fs            from 'fs'
 import path          from 'path'
 import os            from 'os'
 import { execSync, spawnSync }  from 'child_process'
-import { getClaudeDir, getClaudestatDir, whichCmd, whichAllCmd, isWindows } from './paths'
+import { getClaudeDir, getClaudestatDir, whichCmd, whichAllCmd, getPackageVersion, installHint, isBinary, isWindows } from './paths'
 import { readConfig } from './config'
 import { NODE_REQUIREMENT, supportsNodeSqlite } from './node-version'
 import { getOAuthAccessToken } from './claude-auth'
@@ -22,9 +22,9 @@ export async function runDoctor(): Promise<boolean> {
   const R = '\x1b[31m✗\x1b[0m'
   const W = '\x1b[33m⚠\x1b[0m'
 
-  // 1. Node.js version
+  // 1. Node.js version (a binary has its own runtime)
   const nodeOk = supportsNodeSqlite()
-  checks.push({
+  if (!isBinary()) checks.push({
     label: `Node.js version (${process.versions.node})`,
     ok:    nodeOk,
     note:  nodeOk ? 'node:sqlite supported ✓' : undefined,
@@ -45,7 +45,7 @@ export async function runDoctor(): Promise<boolean> {
   checks.push({
     label: 'Hooks installed in Claude Code',
     ok:    hooksOk,
-    note:  hooksOk ? undefined : `Expected hooks in ${settingsPath}`,
+    note:  hooksOk ? undefined : `Missing hooks, or hooks that run a binary no longer there, in ${settingsPath}`,
     fix:   hooksOk ? undefined : 'claudestat install',
   })
 
@@ -91,7 +91,7 @@ export async function runDoctor(): Promise<boolean> {
     label: 'Global CLI symlink valid',
     ok:    symlinkOk,
     note:  symlinkNote,
-    fix:   symlinkOk ? undefined : 'npm install -g @statforge/claudestat',
+    fix:   symlinkOk ? undefined : isBinary() ? `Move ${process.execPath} to a folder in your PATH, named claudestat, and run "claudestat setup"` : installHint(),
   })
 
   // 8. No duplicate claudestat binaries in PATH
@@ -117,7 +117,7 @@ export async function runDoctor(): Promise<boolean> {
   let versionOk = true
   let versionNote: string | undefined
   const installedVersion: string = (() => {
-    try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')).version }
+    try { return getPackageVersion() }
     catch { return 'unknown' }
   })()
   if (activeBinary) {
@@ -139,7 +139,7 @@ export async function runDoctor(): Promise<boolean> {
   })
 
   // 10. NVM prefix sanity (only when NVM is active)
-  if ((process.env.NVM_DIR || process.env.NVM_HOME) && activeBinary) {
+  if (!isBinary() && (process.env.NVM_DIR || process.env.NVM_HOME) && activeBinary) {
     let nvmOk = true
     let nvmNote: string | undefined
     try {
@@ -170,9 +170,9 @@ export async function runDoctor(): Promise<boolean> {
       const currentNode  = process.execPath
       const nodeOk       = plistContent.includes(currentNode)
       checks.push({
-        label: 'Daemon service uses current Node binary',
+        label: `Daemon service uses ${isBinary() ? 'this' : 'current Node'} binary`,
         ok:    nodeOk,
-        note:  nodeOk ? undefined : `Service file uses a different node than ${currentNode}`,
+        note:  nodeOk ? undefined : `Service file does not use ${currentNode}`,
         fix:   nodeOk ? undefined : 'claudestat setup --uninstall && claudestat setup',
       })
     }

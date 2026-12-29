@@ -6,7 +6,7 @@ import os from 'os'
 process.env.CLAUDESTAT_DB_PATH ??= ':memory:'
 process.env.CLAUDESTAT_DATA_DIR ??= os.tmpdir()
 
-import { applyHooks, removeHooks, allHooksInstalled, hookCommand, getHookScript, deployHookScript, refreshDeployedHookScript } from '../src/hooks-config'
+import { applyHooks, removeHooks, allHooksInstalled, hookCommand, getHookScript, deployHookScript, refreshDeployedHookScript, hookRunnersExist } from '../src/hooks-config'
 
 // The whole install, with settings.json and its backup on disk, runs in setup-e2e.test.ts
 
@@ -22,7 +22,7 @@ describe('Claude Code hooks', () => {
     const settings: any = { hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: 'node "/old/home/.claudestat/hooks/event.js" PreToolUse' }] }] } }
     assert.deepEqual(applyHooks(settings).updated, ['PreToolUse'])
     assert.equal(settings.hooks.PreToolUse.length, 1)
-    assert.equal(settings.hooks.PreToolUse[0].hooks[0].command, hookCommand('PreToolUse'))
+    assert.equal(settings.hooks.PreToolUse[0].hooks[0].command, hookCommand('PreToolUse').command)
   })
 
   test('recognises hooks installed under another data dir', () => {
@@ -37,6 +37,15 @@ describe('Claude Code hooks', () => {
     }
   })
 
+  test('a binary hook is ours, is reported when the binary is gone, and npm replaces it', () => {
+    const hook = { type: 'command', command: '/gone/claudestat', args: ['hook', '/home/u/.claudestat/hooks/event.js', 'Stop'] }
+    const settings: any = { hooks: { Stop: [{ hooks: [hook] }] } }
+    assert.equal(hookRunnersExist(settings), false)
+    assert.deepEqual(applyHooks(settings).updated, ['Stop'])
+    assert.deepEqual(settings.hooks.Stop, [{ hooks: [{ type: 'command', ...hookCommand('Stop') }] }])
+    assert.equal(hookRunnersExist(settings), true)
+  })
+
   test('other commands on the same file are not ours', () => {
     for (const command of ['eslint /x/claudestat/hooks/event.js', 'node /x/claudestat/hooks/event.js.bak Stop', 'node /x/claudestat/hooks/event.js --check']) {
       const settings: any = { hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } }
@@ -46,7 +55,7 @@ describe('Claude Code hooks', () => {
 
   test('uninstall keeps hooks of other tools, also in a shared entry or under a claudestat path', () => {
     const foreign = { type: 'command', command: 'bash /repos/claudestat/scripts/lint.sh' }
-    const settings: any = { hooks: { Stop: [{ hooks: [foreign, { type: 'command', command: hookCommand('Stop') }] }] } }
+    const settings: any = { hooks: { Stop: [{ hooks: [foreign, { type: 'command', ...hookCommand('Stop') }] }] } }
     assert.equal(removeHooks(settings), 1)
     assert.deepEqual(settings.hooks.Stop, [{ hooks: [foreign] }])
   })

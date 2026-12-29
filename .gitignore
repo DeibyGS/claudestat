@@ -1,6 +1,7 @@
 # ─── Build artifacts ──────────────────────────────────────────────────────────
 node_modules/
 dist/
+bin/
 *.js.map
 *.tsbuildinfo
 *.bak

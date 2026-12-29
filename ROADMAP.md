@@ -38,7 +38,7 @@ Priorities may shift based on community feedback. Open an issue or start a discu
 ## v2.0.0 — Extensibility
 
 - [ ] Plugin API — register new tool sources without modifying core
-- [ ] Binary releases — single-file executable via `bun build --compile` (no Node.js install required)
+- [x] Binary releases — single-file executable via `bun build --compile` (no Node.js install required)
 - [ ] Windows system service — NSSM-based equivalent of launchd/systemd setup
 
 ---

@@ -3,13 +3,11 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
-import fs from 'fs'
-import path from 'path'
 import { dbOps } from './db'
 import { computeQuota, refreshFromApi, exceedsPromptLimit } from './quota-tracker'
 import { getWeeklyInsightData, generateTip, getUsageInsights } from './insights'
 import { readConfig, getWarnLevel } from './config'
-import { getPidFile } from './paths'
+import { getPackageVersion, getPidFile } from './paths'
 import { getContextWindow, CONTEXT_THRESHOLDS } from './pricing'
 
 export interface ToolDefinition {
@@ -600,7 +598,7 @@ function startContextPolling(sdk: SdkMcpServer): NodeJS.Timeout {
 
 /** Version announced to MCP clients. Never throws: a missing package.json must not stop the server. */
 function packageVersion(): string {
-  try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')).version }
+  try { return getPackageVersion() }
   catch { return 'unknown' }
 }
 

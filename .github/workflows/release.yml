@@ -133,7 +133,7 @@ jobs:
   verify:
     name: Verify npm version matches the tag
     needs: [gate, npm]
-    timeout-minutes: 5
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -141,22 +141,26 @@ jobs:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
 
-      - name: npm latest equals the tag
+      # npm processes a publish asynchronously: on 1.25.1 the metadata took about
+      # 4 minutes and the tarball about 9, returning 404 until then
+      - name: npm latest equals the tag and its tarball downloads
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          PUBLISHED=""
-          LATEST=""
-          for i in $(seq 1 12); do
+          TARBALL="https://registry.npmjs.org/@statforge/claudestat/-/claudestat-${VERSION}.tgz"
+          DEADLINE=$((SECONDS + 900))
+          while true; do
             PUBLISHED="$(npm view "@statforge/claudestat@${VERSION}" version --prefer-online 2>/dev/null || true)"
             LATEST="$(npm view @statforge/claudestat version --prefer-online 2>/dev/null || true)"
-            if [ "$PUBLISHED" = "$VERSION" ] && [ "$LATEST" = "$VERSION" ]; then
-              echo "npm $VERSION is published and latest=$LATEST"
+            HTTP="$(curl -sL --max-time 30 -o /dev/null -w '%{http_code}' "$TARBALL" || true)"
+            if [ "$PUBLISHED" = "$VERSION" ] && [ "$LATEST" = "$VERSION" ] && [ "$HTTP" = "200" ]; then
+              echo "npm $VERSION is published, latest=$LATEST and the tarball downloads"
               exit 0
             fi
-            echo "attempt $i/12: $VERSION exists='$PUBLISHED' latest='$LATEST' (waiting up to 3 min for the registry)"
+            if [ "$SECONDS" -ge "$DEADLINE" ]; then break; fi
+            echo "${SECONDS}s: $VERSION exists='$PUBLISHED' latest='$LATEST' tarball=HTTP $HTTP (waiting up to 15 min for the registry)"
             sleep 15
           done
-          echo "::error::npm latest is '$LATEST', expected $VERSION"
+          echo "::error::npm did not serve $VERSION within 15 min (exists='$PUBLISHED' latest='$LATEST' tarball=HTTP $HTTP)"
           exit 1
 
   release:

@@ -12,6 +12,7 @@ process.on('warning', (w) => {
   process.stderr.write(`${w.name}: ${w.message}\n`)
 })
 
+import './require-node'
 import net from 'net'
 import { Command }              from 'commander'
 import fs                       from 'fs'

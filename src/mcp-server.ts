@@ -5,6 +5,7 @@ process.on('warning', (w) => {
   process.stderr.write(`${w.name}: ${w.message}\n`)
 })
 
+import './require-node'
 import { createMcpServer } from './mcp-factory'
 import { isWindows } from './paths'
 

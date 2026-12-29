@@ -2,7 +2,7 @@
  * db.ts — Capa de acceso a SQLite (node:sqlite)
  *
  * Por qué node:sqlite sobre better-sqlite3:
- * - Integrado en Node 22+, sin compilación nativa
+ * - Integrado en Node 22.13+, sin compilación nativa
  * - Cross-platform sin configuración extra
  * - API síncrona igual de rápida para uso local
  *

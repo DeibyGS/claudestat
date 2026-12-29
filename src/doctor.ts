@@ -4,6 +4,7 @@ import os            from 'os'
 import { execSync, spawnSync }  from 'child_process'
 import { getClaudeDir, getClaudestatDir, whichCmd, whichAllCmd, isWindows } from './paths'
 import { readConfig } from './config'
+import { NODE_REQUIREMENT, supportsNodeSqlite } from './node-version'
 import { getOAuthAccessToken } from './claude-auth'
 import { hooksInstalled, hookScriptCurrent } from './hooks-config'
 
@@ -22,12 +23,12 @@ export async function runDoctor(): Promise<boolean> {
   const W = '\x1b[33m⚠\x1b[0m'
 
   // 1. Node.js version
-  const nodeMajor = parseInt(process.versions.node.split('.')[0], 10)
+  const nodeOk = supportsNodeSqlite()
   checks.push({
     label: `Node.js version (${process.versions.node})`,
-    ok:    nodeMajor >= 22,
-    note:  nodeMajor >= 22 ? 'node:sqlite supported ✓' : undefined,
-    fix:   nodeMajor < 22 ? 'Install Node.js 22 or later: https://nodejs.org' : undefined,
+    ok:    nodeOk,
+    note:  nodeOk ? 'node:sqlite supported ✓' : undefined,
+    fix:   nodeOk ? undefined : `Install Node.js ${NODE_REQUIREMENT}: https://nodejs.org`,
   })
 
   // 2. Claude Code installed

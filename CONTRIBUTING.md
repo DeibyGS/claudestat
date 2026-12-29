@@ -18,7 +18,7 @@ If you're unsure whether your idea fits, open an issue first and describe what y
 
 ## Setup
 
-**Requirements:** Node.js >= 22, Claude Code installed locally.
+**Requirements:** Node.js >= 22.13, Claude Code installed locally.
 
 ```bash
 # 1. Fork the repo on GitHub, then clone your fork

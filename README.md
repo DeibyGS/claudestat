@@ -9,7 +9,7 @@ A local dashboard, terminal trace and MCP server for your coding agents.
 [![npm version](https://img.shields.io/npm/v/@statforge/claudestat?color=blue)](https://www.npmjs.com/package/@statforge/claudestat)
 [![npm downloads](https://img.shields.io/npm/dm/@statforge/claudestat?color=blue)](https://www.npmjs.com/package/@statforge/claudestat)
 [![CI](https://github.com/DeibyGS/claudestat/actions/workflows/ci.yml/badge.svg)](https://github.com/DeibyGS/claudestat/actions/workflows/ci.yml)
-[![Node.js 22+](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](https://nodejs.org)
+[![Node.js 22.13+](https://img.shields.io/badge/node-%3E%3D22.13-brightgreen)](https://nodejs.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/DeibyGS/claudestat/blob/main/LICENSE)
 
 [Quick start](#quick-start) · [Dashboard](#dashboard) · [Quota guard](#quota-guard) · [MCP server](#mcp-server) · [Commands](#commands) · [Privacy](#privacy) · [FAQ](#faq)
@@ -23,7 +23,7 @@ A local dashboard, terminal trace and MCP server for your coding agents.
 
 ## Quick start
 
-Requires [Node.js 22+](https://nodejs.org) and [Claude Code](https://code.claude.com/docs) or [OpenCode](https://opencode.ai). Works on macOS, Linux and Windows.
+Requires [Node.js 22.13+](https://nodejs.org) and [Claude Code](https://code.claude.com/docs) or [OpenCode](https://opencode.ai). Works on macOS, Linux and Windows.
 
 ```bash
 npm install -g @statforge/claudestat

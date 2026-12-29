@@ -171,3 +171,33 @@ test('S7 fallback: without resetsAt the grid grouping is unchanged', () => {
   assert.equal(current!.block_start, blockStart)
   assert.equal(current!.block_end, blockStart + 18_000_000)
 })
+
+// Same rule for the tool ranking: a sub-agent covered by its parent's cost-state
+// keeps its calls and duration, but its cost is already inside the parent's.
+test('getTopTools: sub-agents covered by cost-state add calls, not cost', () => {
+  const now = Date.now()
+  const runTool = (sessionId: string, tool: string) => {
+    dbOps.insertEvent({ session_id: sessionId, type: 'PreToolUse', tool_name: tool, ts: now })
+    dbOps.pairPostWithPre(sessionId, tool, 'ok', now + 100)
+  }
+
+  insertSession('tt-parent', now, 10, 1000, 500, { costSource: 'cost-state' })
+  runTool('tt-parent', 'TopToolCovered')
+  insertSession('agent-tt-covered', now, 4, 100, 50, { parentId: 'tt-parent' })
+  runTool('agent-tt-covered', 'TopToolCovered')
+
+  // Edge: the parent's cost was computed from its own lines → the child still counts
+  insertSession('tt-parent-computed', now, 3, 1000, 500, { costSource: 'computed' })
+  runTool('tt-parent-computed', 'TopToolComputed')
+  insertSession('agent-tt-counted', now, 2, 100, 50, { parentId: 'tt-parent-computed' })
+  runTool('agent-tt-counted', 'TopToolComputed')
+
+  for (const by of ['cost', 'count', 'duration'] as const) {
+    const tools = dbOps.getTopTools(1, by, 1000)
+    const covered  = tools.find(t => t.tool_name === 'TopToolCovered')!
+    const computed = tools.find(t => t.tool_name === 'TopToolComputed')!
+    assert.equal(covered.count, 2, by)
+    assert.ok(Math.abs(covered.total_cost_usd - 10) < 1e-9, `${by}: covered ${covered.total_cost_usd}`)
+    assert.ok(Math.abs(computed.total_cost_usd - 5) < 1e-9, `${by}: computed ${computed.total_cost_usd}`)
+  }
+})

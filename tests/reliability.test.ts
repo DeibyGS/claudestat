@@ -172,6 +172,18 @@ describe('cost, quota pace and retention', () => {
     assert.equal(dbOps.getSession(id)!.efficiency_score, 45)
   })
 
+  test('a session older than the cutoff but still in use counts its new loops', () => {
+    const id = 'resumed-session', now = Date.now(), old = now - 100 * 24 * HOUR
+    const cost = { cost_usd: 1, input_tokens: 1, output_tokens: 1, cache_read: 0, cache_creation: 0, context_used: 0, context_window: 0 } as any
+    dbOps.upsertSession({ id, started_at: old, last_event_at: now, source: 'claude-code' })
+    dbOps.updateSessionCost(id, cost, 100, 0)
+    for (let i = 0; i < 12; i++) dbOps.insertEvent({ session_id: id, type: 'Done', tool_name: 'Bash', tool_input: '{"command":"npm test"}', ts: now - 12_000 + i * 1000 })
+    const original = readConfig()
+    writeConfig({ ...original, retentionDays: 90 })
+    try { onCostUpdate(id, cost) } finally { writeConfig(original) }
+    assert.ok(dbOps.getSession(id)!.loops_detected! > 0)
+  })
+
   test('retentionDays accepts whole days only', () => {
     assert.equal(validateConfig({ retentionDays: 0 }), null)
     assert.equal(validateConfig({ retentionDays: 90 }), null)

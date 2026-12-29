@@ -22,14 +22,18 @@ export function hookCommand(eventType: string): string {
   return `node "${getHookScript()}" ${eventType}`
 }
 
+// Users adapt the command: VAR=value before it, another node name, a redirect after it
+const NODE_BIN    = String.raw`node(?:js|-?\d+)?(?:\.exe)?`
+const OUR_COMMAND = new RegExp(String.raw`^(?:\w+=\S*\s+)*(?:"[^"]*[\\/]${NODE_BIN}"|\S*${NODE_BIN})\s+"?([^"]+?)"?\s+(?:${HOOK_TYPES.join('|')})(?=\s|[;&|>]|$)`)
+
 /**
  * True for `node "<data dir>/hooks/event.js" <EventType>`, under any data dir named
  * after claudestat. Another command on that file (a linter, a copy) is not ours.
  */
 export function isClaudestatHook(hook: any): boolean {
   if (typeof hook?.command !== 'string') return false
-  const [, script, eventType] = hook.command.match(/^(?:"[^"]*[\\/]node(?:\.exe)?"|\S*node(?:\.exe)?)\s+"?([^"]+?)"?\s+(\w+)\s*$/) ?? []
-  return HOOK_TYPES.includes(eventType as any)
+  const [, script] = hook.command.match(OUR_COMMAND) ?? []
+  return script !== undefined
     && (script === getHookScript() || /claudestat[^\\/]*[\\/]+hooks[\\/]+event\.js$/.test(script))
 }
 

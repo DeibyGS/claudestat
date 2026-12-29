@@ -353,10 +353,10 @@ export const onCostUpdate: CostUpdateCallback = (sessionId, cost, source) => {
 
   // S6 — project, branch and tool calls straight from the JSONL (hooks may be off)
   if (cost.cwd || cost.gitBranch) dbOps.updateSessionLocation(sessionId, cost.cwd, cost.gitBranch)
+  // Only live calls reach the dashboard and `watch`; a startup re-read only backfills the DB
+  const liveCutoff = Date.now() - 5 * 60_000
   if (cost.toolUses?.length) {
     const inserted = dbOps.insertJsonlToolEvents(sessionId, sessionRow?.parent_session_id ?? null, cost.toolUses)
-    // Only live calls reach the dashboard; a startup re-read only backfills the DB
-    const liveCutoff = Date.now() - 5 * 60_000
     for (const u of inserted) {
       if (u.ts < liveCutoff) continue
       broadcast({ type: 'event', payload: { type: 'Done', session_id: sessionId, tool_name: u.name, tool_input: u.input, ts: u.ts, source, tool_use_id: u.id } })
@@ -364,6 +364,7 @@ export const onCostUpdate: CostUpdateCallback = (sessionId, cost, source) => {
   }
 
   for (const c of dbOps.closeFinishedCalls(cost.toolResults ?? [])) {
+    if (c.ts < liveCutoff) continue
     broadcast({ type: 'event', payload: { type: 'Done', session_id: c.session_id, tool_name: c.tool_name, tool_input: c.tool_input, ts: c.ts, source, tool_use_id: c.id } })
   }
 
@@ -371,13 +372,21 @@ export const onCostUpdate: CostUpdateCallback = (sessionId, cost, source) => {
   const loopCfg = readConfig()
   const report  = analyzeSession(events, cost.cost_usd, loopCfg.loopThreshold, loopCfg.loopWindowSecs * 1000, loopCfg.errorRunThreshold)
 
-  dbOps.updateSessionCost(
-    sessionId, cost,
-    ...(sessionRow && sessionRow.started_at < retentionCutoff()
-      // Retention deleted (some of) its events: keep what was measured with all of them
-      ? [sessionRow.efficiency_score ?? 100, sessionRow.loops_detected ?? 0, sessionRow.exact_retries, sessionRow.error_rate, sessionRow.file_churn_score, sessionRow.seq_cycle_count] as const
-      : [report.efficiencyScore, report.loops.length, report.exactRetries, report.errorRate, report.fileChurnScore, report.seqCycleCount] as const),
-  )
+  const kept = {
+    efficiency: report.efficiencyScore, loops: report.loops.length, retries: report.exactRetries,
+    errorRate:  report.errorRate,       churn: report.fileChurnScore, cycles: report.seqCycleCount,
+  }
+  if (sessionRow && sessionRow.started_at < retentionCutoff()) {
+    // Retention deleted (some of) its events: what was measured with all of them stays,
+    // and a session still in use can only get worse
+    kept.efficiency = Math.min(kept.efficiency, sessionRow.efficiency_score ?? 100)
+    kept.loops      = Math.max(kept.loops,      sessionRow.loops_detected   ?? 0)
+    kept.retries    = Math.max(kept.retries,    sessionRow.exact_retries    ?? 0)
+    kept.errorRate  = Math.max(kept.errorRate,  sessionRow.error_rate       ?? 0)
+    kept.churn      = Math.max(kept.churn,      sessionRow.file_churn_score ?? 0)
+    kept.cycles     = Math.max(kept.cycles,     sessionRow.seq_cycle_count  ?? 0)
+  }
+  dbOps.updateSessionCost(sessionId, cost, kept.efficiency, kept.loops, kept.retries, kept.errorRate, kept.churn, kept.cycles)
 
   // ─── Predictive saturation ────────────────────────────────────────────────────
   if (cost.context_used > 0 && cost.context_window > 0) {
@@ -455,7 +464,7 @@ export const onCostUpdate: CostUpdateCallback = (sessionId, cost, source) => {
       cache_creation:        cost.cache_creation,
       context_used:          cost.context_used,
       context_window:        cost.context_window,
-      efficiency_score:      report.efficiencyScore,
+      efficiency_score:      kept.efficiency,
       loops:                 report.loops,
       error_persistence:     report.errorPersistence,
       summary:               report.summary,

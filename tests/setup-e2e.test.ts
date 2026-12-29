@@ -144,7 +144,9 @@ describe('first install, end to end', { skip: !fs.existsSync(CLI) && 'dist/ is n
       process.kill(previous, 'SIGKILL')
       await until(async () => !(await get('/health').then(() => true, () => false)))
       assert.equal(cli('stop').status, 0)
-      assert.equal(await Promise.race([exited, new Promise(r => setTimeout(() => r('still running'), 10_000))]), 0)
+      const code = await Promise.race([exited, new Promise(r => setTimeout(() => r('still running'), 10_000))])
+      // Windows has no SIGTERM: the process is terminated, with exit code 1
+      assert.equal(code, process.platform === 'win32' ? 1 : 0)
     } finally {
       watchdog.kill('SIGKILL')
     }

@@ -30,6 +30,13 @@ describe('Claude Code hooks', () => {
     assert.equal(removeHooks(settings), 1)
   })
 
+  test('recognises our command after a user adapted it', () => {
+    for (const command of ['nodejs "/home/u/.claudestat/hooks/event.js" Stop', '/usr/bin/node-22 /home/u/.claudestat/hooks/event.js Stop', 'TZ=UTC node "/home/u/.claudestat/hooks/event.js" Stop 2>/dev/null', '"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\u\\.claudestat\\hooks\\event.js" Stop']) {
+      const settings: any = { hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } }
+      assert.equal(removeHooks(settings), 1, command)
+    }
+  })
+
   test('other commands on the same file are not ours', () => {
     for (const command of ['eslint /x/claudestat/hooks/event.js', 'node /x/claudestat/hooks/event.js.bak Stop', 'node /x/claudestat/hooks/event.js --check']) {
       const settings: any = { hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } }

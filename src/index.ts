@@ -140,9 +140,10 @@ async function waitForPortFree(port: number, timeoutMs: number): Promise<boolean
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     const free = await new Promise<boolean>(resolve => {
-      // Connecting, not binding: macOS allows 127.0.0.1 next to a listener on all interfaces
+      // Connecting, not binding: macOS allows 127.0.0.1 next to a listener on all interfaces.
+      // Windows takes about 2 s to report a refused connection
       const probe = net.connect(port, '127.0.0.1')
-      probe.setTimeout(1_000, () => { probe.destroy(); resolve(false) })
+      probe.setTimeout(4_000, () => { probe.destroy(); resolve(false) })
       probe.once('connect', () => { probe.destroy(); resolve(false) })
       probe.once('error', () => resolve(true))
     })
@@ -152,14 +153,24 @@ async function waitForPortFree(port: number, timeoutMs: number): Promise<boolean
   return false
 }
 
-/** A PID file left by a crash may name a process that is not ours any more. */
+function commandLineOf(pid: number): string {
+  if (process.platform === 'linux') return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ')   // slim images have no usable `ps`
+  const query = isWindows
+    ? `powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine"`
+    : `ps -p ${pid} -o command=`
+  return execSync(query, { stdio: 'pipe', timeout: 10_000 }).toString()
+}
+
+/**
+ * True for a live `claudestat start` (daemon or watchdog). A PID file left by a crash
+ * may name a process that is not ours any more. When the command line cannot be read,
+ * the file is trusted: better than leaving a daemon that no command can stop.
+ */
 function isDaemonPid(pid: number): boolean {
-  try {
-    if (isWindows) return execSync(`tasklist /FI "PID eq ${pid}" /NH`, { stdio: 'pipe' }).toString().includes('node.exe')
-    return /claudestat|dist\/index\.js/.test(execSync(`ps -p ${pid} -o command=`, { stdio: 'pipe' }).toString())
-  } catch {
-    return false
-  }
+  try { process.kill(pid, 0) } catch { return false }
+  let command = ''
+  try { command = commandLineOf(pid).trim() } catch {}
+  return !command || /(claudestat[^\s"\\/]*|(dist|src)[\\/]index\.[jt]s)"?\s+"?start\b/.test(command)
 }
 
 /** True when the PID file of this data dir names a live daemon. */
@@ -176,11 +187,15 @@ function stopWatchdog(): boolean {
     return true
   } catch {
     return false
+  } finally {
+    // The watchdog cannot do it itself when it is killed by force
+    try { fs.unlinkSync(getWatchdogPidFile()) } catch {}
   }
 }
 
 async function stopDaemon(): Promise<void> {
-  if (stopWatchdog() && !isWindows && await waitForPortFree(PORT, 5_000)) {
+  const watchdogStopped = stopWatchdog()
+  if (watchdogStopped && !isWindows && await waitForPortFree(PORT, 5_000)) {
     removePidFile()
     console.log('✅ claudestat daemon and watchdog stopped')
     return
@@ -209,6 +224,11 @@ async function stopDaemon(): Promise<void> {
     removePidFile()
   } catch (e: any) {
     removePidFile()
+    if (watchdogStopped && (e.code === 'ENOENT' || e.code === 'ESRCH')) {
+      // It was waiting to relaunch the daemon
+      console.log('✅ claudestat watchdog stopped')
+      return
+    }
     if (e.code === 'ENOENT') throw new Error('Daemon is not running (no PID file found)')
     if (e.code === 'ESRCH') throw new Error('Daemon process not found — stale PID file removed')
     throw new Error(`Error stopping daemon: ${e.message}`)
@@ -325,7 +345,7 @@ program
     console.log('\n🔄 Restarting daemon...')
     try {
       await stopDaemon().catch(() => {})
-      await new Promise(r => setTimeout(r, 500))
+      await waitForPortFree(PORT, 10_000)
       spawnDaemon()
     } catch {}
 
@@ -427,7 +447,10 @@ program
     }
     let healthy = opts.service && installService() && await waitForHealth(port, 15_000)
     if (!healthy) {
-      if (opts.service) stopService()
+      if (opts.service) {
+        stopService()
+        await waitForPortFree(port, 10_000)
+      }
       spawnDaemon(port)
       healthy = await waitForHealth(port, 15_000)
     }

@@ -1,0 +1,28 @@
+version: 2
+updates:
+  # Actions are pinned by commit SHA; this keeps the pins and their version comments current
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ['*']
+
+  # Major versions are upgraded by hand
+  - package-ecosystem: npm
+    directories:
+      - /
+      - /dashboard
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+    groups:
+      npm:
+        patterns: ['*']

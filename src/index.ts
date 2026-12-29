@@ -12,13 +12,14 @@ process.on('warning', (w) => {
   process.stderr.write(`${w.name}: ${w.message}\n`)
 })
 
+import net from 'net'
 import { Command }              from 'commander'
 import fs                       from 'fs'
 import path                     from 'path'
 import { execSync, spawn }      from 'child_process'
 import { startWatch }                   from './watch'
 import { runInstall, runWizard, uninstallHooks } from './install'
-import { uninstallService } from './service'
+import { installService, stopService, uninstallService } from './service'
 import { runExport } from './export'
 import { runShare } from './share'
 import { readConfig, VALID_PLANS, validateConfig, writeConfig } from './config'
@@ -27,7 +28,8 @@ import { runDoctor }                    from './doctor'
 import { runRoast }                  from './roast'
 import { computeProjection, formatProjection } from './cost-projector'
 import { getWeeklyInsightData, renderWeeklyInsight, getUsageInsights, renderInsights, getPrevWeekInsightData } from './insights'
-import { getPidFile, isWindows, getClaudestatDir, getPauseSignalFile, getDaemonLogFile } from './paths'
+import { getPidFile, getWatchdogPidFile, isWindows, getClaudestatDir, getDaemonLogFile, selfCommand } from './paths'
+import { resumeFromPause } from './kill-switch'
 import { refreshFromApi } from './quota-tracker'
 import { dbOps } from './db'
 import type { BillingBlock } from './db'
@@ -85,11 +87,22 @@ if (!SKIP_UPDATE_NOTICE.has(subcommand)) {
   }) as typeof process.exit
 }
 
-function spawnDaemon() {
-  const args = [process.argv[1], 'start']
+async function waitForHealth(port: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      if ((await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(500) })).ok) return true
+    } catch {}
+    await new Promise(r => setTimeout(r, 200))
+  }
+  return false
+}
+
+function spawnDaemon(port = PORT) {
+  const { command, args } = selfCommand('start')
   const opts = program.opts()
   if (opts.verbose) args.push('--verbose')
-  const child = spawn(process.execPath, args, {
+  const child = spawn(command, args, {
     detached: true,
     windowsHide: true,
     stdio: 'ignore',
@@ -97,16 +110,16 @@ function spawnDaemon() {
   })
   child.unref()
   console.log(`✅ claudestat daemon started (pid ${child.pid})`)
-  console.log(`   Dashboard → http://localhost:${PORT}`)
+  console.log(`   Dashboard → http://localhost:${port}`)
 }
 
 function spawnWatchdog() {
-  const args = [process.argv[1], 'start']
+  const { command, args } = selfCommand('start')
   const opts = program.opts()
   if (opts.verbose) args.push('--verbose')
   const logFile = getDaemonLogFile()
   const out = fs.openSync(logFile, 'a')
-  const child = spawn(process.execPath, args, {
+  const child = spawn(command, args, {
     detached: true,
     windowsHide: true,
     stdio: ['ignore', out, out],
@@ -122,7 +135,71 @@ function removePidFile() {
   try { fs.unlinkSync(PID_FILE) } catch {}
 }
 
+/** Resolves true once nothing listens on the port. */
+async function waitForPortFree(port: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const free = await new Promise<boolean>(resolve => {
+      // Connecting, not binding: macOS allows 127.0.0.1 next to a listener on all interfaces.
+      // Windows takes about 2 s to report a refused connection
+      const probe = net.connect(port, '127.0.0.1')
+      probe.setTimeout(4_000, () => { probe.destroy(); resolve(false) })
+      probe.once('connect', () => { probe.destroy(); resolve(false) })
+      probe.once('error', () => resolve(true))
+    })
+    if (free) return true
+    await new Promise(r => setTimeout(r, 200))
+  }
+  return false
+}
+
+function commandLineOf(pid: number): string {
+  if (process.platform === 'linux') return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ')   // slim images have no usable `ps`
+  const query = isWindows
+    ? `powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine"`
+    : `ps -p ${pid} -o command=`
+  return execSync(query, { stdio: 'pipe', timeout: 10_000 }).toString()
+}
+
+/**
+ * True for a live `claudestat start` (daemon or watchdog). A PID file left by a crash
+ * may name a process that is not ours any more. When the command line cannot be read,
+ * the file is trusted: better than leaving a daemon that no command can stop.
+ */
+function isDaemonPid(pid: number): boolean {
+  try { process.kill(pid, 0) } catch { return false }
+  let command = ''
+  try { command = commandLineOf(pid).trim() } catch {}
+  return !command || /(claudestat[^\s"\\/]*|(dist|src)[\\/]index\.[jt]s)"?\s+"?start\b/.test(command)
+}
+
+/** True when the PID file of this data dir names a live daemon. */
+function ownDaemonRunning(): boolean {
+  try { return isDaemonPid(parseInt(fs.readFileSync(PID_FILE, 'utf8').trim(), 10)) } catch { return false }
+}
+
+/** Returns true when a watchdog was running. On Unix it takes its daemon down with it. */
+function stopWatchdog(): boolean {
+  try {
+    const pid = parseInt(fs.readFileSync(getWatchdogPidFile(), 'utf8').trim(), 10)
+    if (!isDaemonPid(pid)) return false
+    process.kill(pid, 'SIGTERM')
+    return true
+  } catch {
+    return false
+  } finally {
+    // The watchdog cannot do it itself when it is killed by force
+    try { fs.unlinkSync(getWatchdogPidFile()) } catch {}
+  }
+}
+
 async function stopDaemon(): Promise<void> {
+  const watchdogStopped = stopWatchdog()
+  if (watchdogStopped && !isWindows && await waitForPortFree(PORT, 5_000)) {
+    removePidFile()
+    console.log('✅ claudestat daemon and watchdog stopped')
+    return
+  }
   try {
     const res = await fetch(`http://localhost:${PORT}/shutdown`, {
       method: 'POST',
@@ -137,6 +214,7 @@ async function stopDaemon(): Promise<void> {
 
   try {
     const pid = parseInt(fs.readFileSync(PID_FILE, 'utf8').trim(), 10)
+    if (!isDaemonPid(pid)) throw Object.assign(new Error('stale PID file'), { code: 'ESRCH' })
     if (process.platform === 'win32') {
       process.kill(pid)
     } else {
@@ -146,6 +224,11 @@ async function stopDaemon(): Promise<void> {
     removePidFile()
   } catch (e: any) {
     removePidFile()
+    if (watchdogStopped && (e.code === 'ENOENT' || e.code === 'ESRCH')) {
+      // It was waiting to relaunch the daemon
+      console.log('✅ claudestat watchdog stopped')
+      return
+    }
     if (e.code === 'ENOENT') throw new Error('Daemon is not running (no PID file found)')
     if (e.code === 'ESRCH') throw new Error('Daemon process not found — stale PID file removed')
     throw new Error(`Error stopping daemon: ${e.message}`)
@@ -262,7 +345,7 @@ program
     console.log('\n🔄 Restarting daemon...')
     try {
       await stopDaemon().catch(() => {})
-      await new Promise(r => setTimeout(r, 500))
+      await waitForPortFree(PORT, 10_000)
       spawnDaemon()
     } catch {}
 
@@ -296,17 +379,7 @@ program
         spawnDaemon()
       }
       if (opts.wait) {
-        const deadline = Date.now() + 10_000
-        while (Date.now() < deadline) {
-          await new Promise(r => setTimeout(r, 200))
-          try {
-            const res = await fetch(`http://localhost:${PORT}/health`, { signal: AbortSignal.timeout(500) })
-            if (res.ok) {
-              console.log('✅ Daemon is ready')
-              break
-            }
-          } catch {}
-        }
+        if (await waitForHealth(PORT, 10_000)) console.log('✅ Daemon is ready')
       }
       process.exit(0)
     }
@@ -325,6 +398,7 @@ program
   .description('One-command setup: install hooks + register daemon as system service (auto-starts on login)')
   .option('--uninstall', 'Remove hooks and system service')
   .option('--port <number>', 'Custom daemon port (default: 7337)')
+  .option('--no-service', 'Start the daemon now, but not at login')
   .option('--reset', 'Reinstall from scratch (keeps SQLite history)')
   .action(async (opts) => {
     if (opts.port) {
@@ -360,20 +434,34 @@ program
     }
 
     // 1. Wizard: Node check + plan + config + hooks + MCP
-    await runWizard()
+    if (!await runWizard()) process.exit(0)
 
-    // 2. Start daemon now
-    const daemonRunning = await fetch(`http://localhost:${PORT}/health`, {
-      signal: AbortSignal.timeout(2000),
-    }).then(r => r.ok).catch(() => false)
-
-    if (!daemonRunning) {
-      spawnDaemon()
-    } else {
-      console.log('✅ Daemon already running')
-      console.log(`   Dashboard → http://localhost:${PORT}`)
+    // 2. Start the daemon, replacing one that may run an older version or port
+    const { port } = readConfig()
+    // PORT is the port before --port. With no daemon of this data dir, whatever answers
+    // there belongs to another installation.
+    if (port === PORT || ownDaemonRunning()) await stopDaemon().catch(() => {})
+    if (!await waitForPortFree(port, 15_000)) {
+      console.error(`❌ Port ${port} is still in use. Stop that process, or run: claudestat setup --port <number>\n`)
+      process.exit(1)
+    }
+    let healthy = opts.service && installService() && await waitForHealth(port, 15_000)
+    if (!healthy) {
+      if (opts.service) {
+        stopService()
+        await waitForPortFree(port, 10_000)
+      }
+      spawnDaemon(port)
+      healthy = await waitForHealth(port, 15_000)
     }
 
+    console.log('\n🩺 Running doctor to verify installation...\n')
+    await runDoctor().catch(() => {})
+    if (!healthy) {
+      console.error(`❌ The daemon did not answer on port ${port}. Run: claudestat start, then claudestat logs\n`)
+      process.exit(1)
+    }
+    console.log(`   Dashboard → http://localhost:${port}`)
     console.log('\n   Run \x1b[36mclaudestat watch\x1b[0m to see live activity')
     process.exit(0)
   })
@@ -435,6 +523,8 @@ program
           weeklyHoursOpus:   q.weeklyHoursOpus,
           weeklyLimitOpus:   q.weeklyLimitOpus,
           weeklyPctAll:      q.weeklyPctAll,
+          weeklyResetAt:     q.weeklyResetAt,
+          pctSource:         q.pctSource,
           burnRateTokensPerMin: q.burnRateTokensPerMin,
         }))
         process.exit(0)
@@ -457,18 +547,16 @@ program
             return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`
           })()
 
-      const now = new Date()
-      const daysToMonday = ((8 - now.getDay()) % 7) || 7
-      const nextMonday   = new Date(now); nextMonday.setDate(now.getDate() + daysToMonday)
-      const weekReset    = nextMonday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+      const estimated = q.pctSource === 'estimated' ? ' · estimated, usage API not available' : ''
+      const weekReset = new Date(q.weeklyResetAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 
       const lines: string[] = []
       lines.push(`\n${B}📊 claudestat${R}  ${D}${q.detectedPlan.toUpperCase()} plan${R}`)
       lines.push('━'.repeat(42))
       lines.push('')
-      lines.push(`  5h      ${pctBar(q.cyclePct)}  ${B}${q.cyclePct}%${R}   ${D}resets ${resetTime}${R}`)
+      lines.push(`  5h      ${pctBar(q.cyclePct)}  ${B}${q.cyclePct}%${R}   ${D}resets ${resetTime}${estimated}${R}`)
       lines.push('')
-      lines.push(`  Week    ${pctBar(q.weeklyPctAll)}  ${B}${q.weeklyPctAll}%${R}   ${D}resets ${weekReset}${R}`)
+      lines.push(`  Week    ${pctBar(q.weeklyPctAll)}  ${B}${q.weeklyPctAll}%${R}   ${D}resets ${weekReset}${estimated}${R}`)
 
       if (q.weeklyLimitOpus > 0) {
         lines.push('')
@@ -506,6 +594,7 @@ program
   .option('--loop-window <seconds>',    'Detection window in seconds (default: 600)')
   .option('--alias <path=name>',        'Set a project alias: --alias "/path/to/repo=MyApp"')
   .option('--remove-alias <path>',      'Remove a project alias')
+  .option('--retention-days <days>',    'Delete events and turns older than this many days (0 = keep everything)')
   .option('--webhook <url>',            'Set webhook URL for external alerts (Slack, Discord). Use "off" to disable.')
   .action((opts) => {
     const cfg = readConfig()
@@ -558,6 +647,11 @@ program
       const v = parseInt(opts.loopWindow, 10)
       if (!isNaN(v) && v >= 10 && v <= 600) { cfg.loopWindowSecs = v; changed = true }
       else console.warn('  ⚠️  loopWindow must be between 10 and 600 seconds')
+    }
+    if (opts.retentionDays !== undefined) {
+      const v = Number(opts.retentionDays)
+      if (validateConfig({ retentionDays: v }) === null) { cfg.retentionDays = v; changed = true }
+      else console.warn('  ⚠️  retention-days must be an integer between 0 and 3650')
     }
     if (opts.alias !== undefined) {
       const eqIdx = (opts.alias as string).indexOf('=')
@@ -625,6 +719,7 @@ program
     const logColors: Record<string, string> = { debug: D, info: '', warn: Y, error: '\x1b[31m' }
     lines.push(`  Log level         ${logColors[cfg.logLevel] ?? ''}${cfg.logLevel.toUpperCase()}${R}`)
     lines.push(`  Loop detection    ${C}${cfg.loopThreshold} calls${R} in ${C}${cfg.loopWindowSecs}s${R}`)
+    lines.push(`  Retention         ${cfg.retentionDays > 0 ? `${C}${cfg.retentionDays} days${R}` : `${D}keep everything${R}`}`)
     lines.push(`  Webhook           ${cfg.webhookUrl ? `${C}${cfg.webhookUrl}${R}` : `${D}off${R}`}`)
     if (Object.keys(cfg.projectAliases).length > 0) {
       lines.push(`  Project aliases`)
@@ -652,15 +747,11 @@ program
 
 program
   .command('resume')
-  .description('Remove the pause signal — allows Claude Code to continue after a quota warning')
+  .description('Lift the quota pause until the 5h cycle resets')
   .action(() => {
-    const signalFile = getPauseSignalFile()
-    try {
-      fs.unlinkSync(signalFile)
-      console.log('✅ Pause signal removed — claudestat will no longer warn on tool calls')
-    } catch {
-      console.log('  No pause signal active.')
-    }
+    console.log(resumeFromPause()
+      ? '✅ Pause lifted until the 5h cycle resets'
+      : '  No pause signal active.')
     process.exit(0)
   })
 
@@ -668,9 +759,8 @@ program
   .command('restart')
   .description('Restart the claudestat daemon')
   .action(async () => {
-    setTimeout(() => process.exit(0), 5000).unref()
     await stopDaemon().catch(() => { console.log('  Daemon was not running, starting fresh…') })
-    await new Promise(r => setTimeout(r, 500))
+    await waitForPortFree(PORT, 10_000)
     spawnDaemon()
     process.exit(0)
   })
@@ -830,7 +920,7 @@ program
 program
   .command('doctor')
   .description('Check installation health and diagnose common issues')
-  .action(() => runDoctor().catch(err => {
+  .action(() => runDoctor().then(ok => process.exit(ok ? 0 : 1)).catch(err => {
     console.error('\n❌ Error:', err.message)
     process.exit(1)
   }))

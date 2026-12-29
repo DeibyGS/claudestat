@@ -11,6 +11,7 @@ export interface AlertState {
   lastWeeklyPctSeen:      number
   quotaAlertCooldown:     Record<string, number>
   contextThresholdsFired: Record<string, number[]>
+  orchAlertsFired:        string[]
 }
 
 const STATE_FILE = path.join(getClaudestatDir(), 'alert-state.json')
@@ -24,6 +25,7 @@ const DEFAULTS: AlertState = {
   lastWeeklyPctSeen:      0,
   quotaAlertCooldown:     {},
   contextThresholdsFired: {},
+  orchAlertsFired:        [],
 }
 
 let _state: AlertState | null = null

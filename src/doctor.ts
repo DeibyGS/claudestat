@@ -5,6 +5,7 @@ import { execSync, spawnSync }  from 'child_process'
 import { getClaudeDir, getClaudestatDir, whichCmd, whichAllCmd, isWindows } from './paths'
 import { readConfig } from './config'
 import { getOAuthAccessToken } from './claude-auth'
+import { hooksInstalled, hookScriptCurrent } from './hooks-config'
 
 interface Check {
   label: string
@@ -13,7 +14,8 @@ interface Check {
   fix?:  string
 }
 
-export async function runDoctor(): Promise<void> {
+/** Prints the report and returns whether every check passed. Exiting is up to the caller. */
+export async function runDoctor(): Promise<boolean> {
   const checks: Check[] = []
   const G = '\x1b[32m✓\x1b[0m'
   const R = '\x1b[31m✗\x1b[0m'
@@ -38,18 +40,7 @@ export async function runDoctor(): Promise<void> {
 
   // 3. Hooks wired into Claude Code settings
   const settingsPath = path.join(getClaudeDir(), 'settings.json')
-  let hooksOk = false
-  try {
-    const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'))
-    const required  = ['PreToolUse', 'PostToolUse', 'SessionStart', 'Stop']
-    hooksOk = required.every(type =>
-      settings.hooks?.[type]?.some((entry: any) =>
-        entry.hooks?.some((h: any) =>
-          typeof h.command === 'string' && h.command.includes('claudestat')
-        )
-      )
-    )
-  } catch {}
+  const hooksOk = hooksInstalled()
   checks.push({
     label: 'Hooks installed in Claude Code',
     ok:    hooksOk,
@@ -67,10 +58,9 @@ export async function runDoctor(): Promise<void> {
   })
 
   // 5. Hook script deployed
-  const hookFile  = path.join(dataDir, 'hooks', 'event.js')
-  const hookOk    = fs.existsSync(hookFile)
+  const hookOk    = hookScriptCurrent()
   checks.push({
-    label: 'Hook script deployed (~/.claudestat/hooks/event.js)',
+    label: 'Hook script deployed and up to date (~/.claudestat/hooks/event.js)',
     ok:    hookOk,
     fix:   hookOk ? undefined : 'claudestat install',
   })
@@ -248,9 +238,8 @@ export async function runDoctor(): Promise<void> {
   const failed = checks.filter(c => !c.ok).length
   if (failed === 0) {
     console.log('  \x1b[32mAll checks passed — claudestat is healthy!\x1b[0m\n')
-    process.exit(0)
   } else {
     console.log(`  \x1b[31m${failed} check(s) failed — see fixes above\x1b[0m\n`)
-    process.exit(1)
   }
+  return failed === 0
 }

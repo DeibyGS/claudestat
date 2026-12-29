@@ -1,9 +1,11 @@
 // ─── Rate limiter simple para POST /event ────────────────────────────────────
-// Protege contra flood local. Límite: 120 requests/min por IP.
+// Stops a runaway loop only: other websites are rejected by localOnly. Every tool call
+// sends two events, all from 127.0.0.1, so parallel sub-agents pass 120/min easily and
+// a dropped Stop leaves the session shown as working.
 // Usa ventana fija de 60s para simplicidad (sin dependencias externas).
 
 const rateLimitMap = new Map<string, { count: number; windowStart: number }>()
-const RATE_LIMIT_MAX = 120
+export const RATE_LIMIT_MAX = 6_000
 const RATE_LIMIT_WINDOW_MS = 60_000
 
 export function isRateLimited(ip: string): boolean {

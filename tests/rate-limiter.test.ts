@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { isRateLimited, stopRateLimiter } from '../src/middleware/rate-limiter'
+import { isRateLimited, RATE_LIMIT_MAX, stopRateLimiter } from '../src/middleware/rate-limiter'
 
 process.env.CLAUDESTAT_DB_PATH ??= ':memory:'
 process.env.CLAUDESTAT_DATA_DIR ??= require('os').tmpdir()
@@ -11,22 +11,22 @@ describe('isRateLimited', () => {
     assert.equal(result, false)
   })
 
-  test('120 requests within window are not limited', () => {
-    for (let i = 0; i < 119; i++) {
+  test('requests up to the limit within window are not limited', () => {
+    for (let i = 0; i < RATE_LIMIT_MAX - 1; i++) {
       isRateLimited('10.0.0.2')
     }
     assert.equal(isRateLimited('10.0.0.2'), false)
   })
 
-  test('121st request within window is limited', () => {
-    for (let i = 0; i < 120; i++) {
+  test('the first request over the limit is limited', () => {
+    for (let i = 0; i < RATE_LIMIT_MAX; i++) {
       isRateLimited('10.0.0.3')
     }
     assert.equal(isRateLimited('10.0.0.3'), true)
   })
 
   test('different IPs have independent limits', () => {
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < RATE_LIMIT_MAX; i++) {
       isRateLimited('10.0.0.4')
     }
     assert.equal(isRateLimited('10.0.0.5'), false, 'different IP should not be limited')

@@ -29,6 +29,19 @@ export function isBinary(): boolean {
     && !arg1.includes('tsx') && arg1.includes('claudestat')
 }
 
+/** Daemon exit code for "another process has the port": restarting cannot fix it. */
+export const EXIT_PORT_IN_USE = 3
+
+/**
+ * Command that runs this same CLI again. npm installs need the interpreter plus
+ * the script; a compiled binary is its own executable (argv[1] is a virtual path).
+ */
+export function selfCommand(...cliArgs: string[]): { command: string; args: string[] } {
+  // Bun's virtual filesystem. The interpreter's name proves nothing: distros ship node-22, nodejs…
+  const compiled = /^(\/\$bunfs\/|[a-z]:[\\/]~bun[\\/])/i.test(process.argv[1] ?? '')
+  return { command: process.execPath, args: compiled ? cliArgs : [process.argv[1], ...cliArgs] }
+}
+
 /**
  * Retorna el directorio base del binario o del proyecto.
  * En binario: directorio donde está el ejecutable.
@@ -97,6 +110,11 @@ export function getClaudestatDir(): string {
  */
 export function getPidFile(): string {
   return path.join(getClaudestatDir(), 'daemon.pid')
+}
+
+/** PID of `start --watchdog`: during a restart delay there is no daemon to ask. */
+export function getWatchdogPidFile(): string {
+  return path.join(getClaudestatDir(), 'watchdog.pid')
 }
 
 // ─── Path encoding (Claude Code format) ────────────────────────────────────────

@@ -8,8 +8,9 @@ import { analyzeSession, analyzeSemanticLoops, predictSaturation } from '../inte
 import { summarizeSession }                    from '../summarizer'
 import { deriveSessionState, STATE_META, setOcLiveState } from '../session-state'
 import { computeQuota, invalidateQuotaCache }  from '../quota-tracker'
+import { evaluateKillSwitch }                  from '../kill-switch'
 import { CONTEXT_THRESHOLDS }                  from '../pricing'
-import { readConfig, getWarnLevel }            from '../config'
+import { readConfig, getWarnLevel, retentionCutoff } from '../config'
 import { isRateLimited }                       from '../middleware/rate-limiter'
 import { broadcast, sessionLastEvent }         from './stream'
 import { sendDesktopNotification }             from '../notifier'
@@ -176,10 +177,9 @@ eventsRouter.post('/event', (req: Request, res: Response) => {
       ? dbOps.pairPostByExternalId(toolUseId, response, ts)
       : dbOps.pairPostWithPre(session_id, tool_name, response, ts)
     // Truncar tool_response a 4000 chars para no saturar SSE con archivos grandes
-    const rawResp  = typeof tool_response === 'string' ? tool_response : JSON.stringify(tool_response ?? '')
-    const tool_output = rawResp.length > 4000
-      ? rawResp.slice(0, 4000) + `\n…[truncated: ${rawResp.length} chars]`
-      : rawResp
+    const tool_output = response.length > 4000
+      ? response.slice(0, 4000) + `\n…[truncated: ${response.length} chars]`
+      : response
     broadcast({ type: 'event', payload: { type: 'Done', session_id, tool_name, tool_input: tool_input != null ? JSON.stringify(tool_input) : undefined, tool_output, ts, pairedId, skill_parent: skillParent, tool_use_id: toolUseId } })
 
     // Activar skill parent para los eventos siguientes si este fue un Skill Done
@@ -274,7 +274,7 @@ eventsRouter.post('/event', (req: Request, res: Response) => {
               cyclePct:   data.cyclePct,
               cycleLimit: data.cycleLimit,
               resetMs:    data.cycleResetMs,
-              blocked:    cfg.killSwitchEnabled && data.cyclePct >= cfg.killSwitchThreshold,
+              blocked:    evaluateKillSwitch(cfg, data).blocked,
             }
           })
         } else if (!level) {
@@ -353,25 +353,40 @@ export const onCostUpdate: CostUpdateCallback = (sessionId, cost, source) => {
 
   // S6 — project, branch and tool calls straight from the JSONL (hooks may be off)
   if (cost.cwd || cost.gitBranch) dbOps.updateSessionLocation(sessionId, cost.cwd, cost.gitBranch)
+  // Only live calls reach the dashboard and `watch`; a startup re-read only backfills the DB
+  const liveCutoff = Date.now() - 5 * 60_000
   if (cost.toolUses?.length) {
     const inserted = dbOps.insertJsonlToolEvents(sessionId, sessionRow?.parent_session_id ?? null, cost.toolUses)
-    // Only live calls reach the dashboard; a startup re-read only backfills the DB
-    const liveCutoff = Date.now() - 5 * 60_000
     for (const u of inserted) {
       if (u.ts < liveCutoff) continue
       broadcast({ type: 'event', payload: { type: 'Done', session_id: sessionId, tool_name: u.name, tool_input: u.input, ts: u.ts, source, tool_use_id: u.id } })
     }
   }
 
+  for (const c of dbOps.closeFinishedCalls(cost.toolResults ?? [])) {
+    if (c.ts < liveCutoff) continue
+    broadcast({ type: 'event', payload: { type: 'Done', session_id: c.session_id, tool_name: c.tool_name, tool_input: c.tool_input, ts: c.ts, source, tool_use_id: c.id } })
+  }
+
   const events  = dbOps.getSessionEvents(sessionId)
   const loopCfg = readConfig()
   const report  = analyzeSession(events, cost.cost_usd, loopCfg.loopThreshold, loopCfg.loopWindowSecs * 1000, loopCfg.errorRunThreshold)
 
-  dbOps.updateSessionCost(
-    sessionId, cost,
-    report.efficiencyScore, report.loops.length,
-    report.exactRetries, report.errorRate, report.fileChurnScore, report.seqCycleCount,
-  )
+  const kept = {
+    efficiency: report.efficiencyScore, loops: report.loops.length, retries: report.exactRetries,
+    errorRate:  report.errorRate,       churn: report.fileChurnScore, cycles: report.seqCycleCount,
+  }
+  if (sessionRow && sessionRow.started_at < retentionCutoff()) {
+    // Retention deleted (some of) its events: what was measured with all of them stays,
+    // and a session still in use can only get worse
+    kept.efficiency = Math.min(kept.efficiency, sessionRow.efficiency_score ?? 100)
+    kept.loops      = Math.max(kept.loops,      sessionRow.loops_detected   ?? 0)
+    kept.retries    = Math.max(kept.retries,    sessionRow.exact_retries    ?? 0)
+    kept.errorRate  = Math.max(kept.errorRate,  sessionRow.error_rate       ?? 0)
+    kept.churn      = Math.max(kept.churn,      sessionRow.file_churn_score ?? 0)
+    kept.cycles     = Math.max(kept.cycles,     sessionRow.seq_cycle_count  ?? 0)
+  }
+  dbOps.updateSessionCost(sessionId, cost, kept.efficiency, kept.loops, kept.retries, kept.errorRate, kept.churn, kept.cycles)
 
   // ─── Predictive saturation ────────────────────────────────────────────────────
   if (cost.context_used > 0 && cost.context_window > 0) {
@@ -399,7 +414,8 @@ export const onCostUpdate: CostUpdateCallback = (sessionId, cost, source) => {
     }
 
     // ─── Context percentage threshold alerts ──────────────────────────────────
-    if (cost.context_window > 0) {
+    // The startup re-read goes through every old session: those are not news
+    if (cost.context_window > 0 && Date.now() - (cost.lastTs ?? Date.now()) < 10 * 60_000) {
       const pct = Math.round((cost.context_used / cost.context_window) * 100)
       if (pct >= 50) {
         let fired = contextThresholdsFired.get(sessionId)
@@ -413,7 +429,7 @@ export const onCostUpdate: CostUpdateCallback = (sessionId, cost, source) => {
             const asCTX = getAlertState()
             asCTX.contextThresholdsFired[sessionId] = Array.from(fired)
             persistAlertState()
-            sendDesktopNotification(
+            if (loopCfg.alertsEnabled) sendDesktopNotification(
               `claudestat — Context at ${th}%`,
               `${cost.context_used.toLocaleString()} / ${cost.context_window.toLocaleString()} tokens (${pct}%) — session ${sessionId.slice(0, 8)}`
             )
@@ -448,7 +464,7 @@ export const onCostUpdate: CostUpdateCallback = (sessionId, cost, source) => {
       cache_creation:        cost.cache_creation,
       context_used:          cost.context_used,
       context_window:        cost.context_window,
-      efficiency_score:      report.efficiencyScore,
+      efficiency_score:      kept.efficiency,
       loops:                 report.loops,
       error_persistence:     report.errorPersistence,
       summary:               report.summary,

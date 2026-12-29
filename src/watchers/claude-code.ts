@@ -10,20 +10,13 @@ import fs   from 'fs/promises'
 import fsSync from 'fs'
 import { type WatcherAdapter, type ParsedEvent, registerAdapter, clampGapMs } from './adapter'
 import { getClaudeDir } from '../paths'
-import { costFromPricing, getContextWindow, pricingForUsage, DEFAULT_MODEL } from '../pricing'
+import { costFromPricing, inputCostFromPricing, getContextWindow, pricingForUsage, DEFAULT_MODEL, type TokenUsage } from '../pricing'
 import { priceUsage } from '../model-pricing'
 import { isDuplicateMessageId, readCostStateUsd, parentSessionIdFromPath } from '../jsonl'
 import type { CostUpdate, JsonlToolUse, CompactionRow } from '../db'
 import type { BlockCostEntry } from '../db'
 
 function projectsDir(): string { return path.join(getClaudeDir(), 'projects') }
-
-interface UsageEntry {
-  input_tokens: number
-  output_tokens: number
-  cache_read_input_tokens: number
-  cache_creation_input_tokens: number
-}
 
 interface FileState {
   offset:       number
@@ -55,6 +48,25 @@ function toolUsesFrom(content: unknown, timestamp: unknown): JsonlToolUse[] {
   return out
 }
 
+function toolResultsFrom(content: unknown, timestamp: unknown): { id: string; ts: number }[] {
+  const ts = typeof timestamp === 'string' ? Date.parse(timestamp) : NaN
+  if (!Array.isArray(content) || Number.isNaN(ts)) return []
+  return content
+    .filter((b: any) => b?.type === 'tool_result' && typeof b.tool_use_id === 'string')
+    .map((b: any) => ({ id: b.tool_use_id, ts }))
+}
+
+/**
+ * Bytes that hold complete lines. Claude Code may be in the middle of writing the
+ * last one: it is left for the next poll, unless it already parses.
+ */
+function completeLength(buf: Buffer): number {
+  const end = buf.lastIndexOf(0x0a) + 1
+  const tail = buf.toString('utf8', end)
+  if (!tail.trim()) return buf.length
+  try { JSON.parse(tail); return buf.length } catch { return end }
+}
+
 export async function processJSONL(filePath: string): Promise<CostUpdate | null> {
   let fd: Awaited<ReturnType<typeof fs.open>> | undefined
   try {
@@ -71,12 +83,13 @@ export async function processJSONL(filePath: string): Promise<CostUpdate | null>
     const fromByte = state?.offset ?? 0
 
     // Nothing new — return cached totals without lastEntry to avoid duplicate SSE
-    if (currentSize === fromByte && state) return { ...state.totals, lastEntry: undefined, toolUses: undefined }
+    if (currentSize === fromByte && state) return { ...state.totals, lastEntry: undefined, toolUses: undefined, toolResults: undefined }
 
     // Read only the new bytes since last processed offset
     const buf = Buffer.alloc(currentSize - fromByte)
     await fd.read(buf, 0, buf.length, fromByte)
-    const newContent = buf.toString('utf8')
+    const consumed = completeLength(buf)
+    const newContent = buf.toString('utf8', 0, consumed)
 
     // Accumulate on top of previous totals (or start from zero on first read)
     const prevTotals = state?.totals
@@ -96,6 +109,7 @@ export async function processJSONL(filePath: string): Promise<CostUpdate | null>
       gitBranch:      prevTotals?.gitBranch,
     }
     const toolUses: JsonlToolUse[] = []
+    const toolResults: { id: string; ts: number }[] = []
 
     let lastInputUsd     = 0
     let lastOutputUsd    = 0
@@ -116,6 +130,7 @@ export async function processJSONL(filePath: string): Promise<CostUpdate | null>
         if (typeof obj.cwd === 'string' && obj.cwd) totals.cwd = obj.cwd
         // CC writes 'HEAD' outside a git repo (and on detached HEAD) — not a branch
         if (typeof obj.gitBranch === 'string' && obj.gitBranch && obj.gitBranch !== 'HEAD') totals.gitBranch = obj.gitBranch
+        if (obj.type === 'user') toolResults.push(...toolResultsFrom(obj.message?.content, obj.timestamp))
         if (obj.type !== 'assistant') continue
         const msg = obj.message
         // Collected before the duplicate-id skip: each tool_use of one API call
@@ -126,7 +141,7 @@ export async function processJSONL(filePath: string): Promise<CostUpdate | null>
         // Same API call is logged once per content block (repeated id + usage)
         if (isDuplicateMessageId(msg.id, seenIds)) continue
 
-        const usage = msg.usage as UsageEntry
+        const usage = msg.usage as TokenUsage
         const model = msg.model ?? DEFAULT_MODEL
         hasNewAssistant = true
 
@@ -158,7 +173,7 @@ export async function processJSONL(filePath: string): Promise<CostUpdate | null>
         const cacheRead = usage.cache_read_input_tokens ?? 0
         const cacheCreate = usage.cache_creation_input_tokens ?? 0
         const out = usage.output_tokens ?? 0
-        lastInputUsd     = (inp * price.input + cacheRead * price.cacheRead + cacheCreate * price.cacheCreate) / M
+        lastInputUsd     = inputCostFromPricing(price, usage)
         lastOutputUsd    = out * price.output / M
         lastInputTokens  = inp + cacheRead + cacheCreate
         lastOutputTokens = out
@@ -188,8 +203,8 @@ export async function processJSONL(filePath: string): Promise<CostUpdate | null>
     totals.costSource = costStateUsd !== undefined ? 'cost-state' : 'computed'
     totals.parentSessionId = parentSessionIdFromPath(filePath)
 
-    fileOffsets.set(filePath, { offset: currentSize, lastAccess: Date.now(), totals, seenIds, costStateUsd })
-    return { ...totals, toolUses }
+    fileOffsets.set(filePath, { offset: fromByte + consumed, lastAccess: Date.now(), totals, seenIds, costStateUsd })
+    return { ...totals, toolUses, toolResults }
   } catch {
     return null
   } finally {
@@ -418,6 +433,7 @@ export async function extractSemanticData(filePath: string): Promise<SemanticDat
               output_tokens: usage.output_tokens ?? 0,
               cache_read_input_tokens: usage.cache_read_input_tokens ?? 0,
               cache_creation_input_tokens: usage.cache_creation_input_tokens ?? 0,
+              cache_creation: usage.cache_creation,
             })
             priced = priceResult.priced
             cost_usd = priceResult.priced ? priceResult.cost_usd : null
@@ -559,7 +575,7 @@ export async function getAllBlockCostsForSession(sessionId: string, opts: { fres
             if (isDuplicateMessageId(obj.message?.id, seenIds)) continue
             const price = pricingForUsage(model, usage)
             const M = 1_000_000
-            const inUsd = ((usage.input_tokens ?? 0) * price.input + (usage.cache_read_input_tokens ?? 0) * price.cacheRead + (usage.cache_creation_input_tokens ?? 0) * price.cacheCreate) / M
+            const inUsd = inputCostFromPricing(price, usage)
             const outUsd = ((usage.output_tokens ?? 0) * price.output) / M
             const inTok = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
             const outTok = usage.output_tokens ?? 0

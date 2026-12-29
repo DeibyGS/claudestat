@@ -116,12 +116,13 @@ claudestat config --plan max5
 | `--plan <plan>` | Force plan: `free`, `pro`, `max5`, `max20`, `team`, `enterprise`, `auto` |
 | `--alerts <bool>` | Enable/disable rate limit alerts |
 | `--session-limit <usd>` | Alert when session exceeds this cost (0 = disabled) |
-| `--kill-switch-force <bool>` | Hard-block on kill switch instead of warning |
+| `--kill-switch-force <bool>` | Hard-block on kill switch instead of warning. Blocks only on usage API data, never on an estimate |
 | `--log-level <level>` | Set log level: `debug`, `info`, `warn`, `error` |
 | `--loop-threshold <number>` | Identical tool calls (same tool + input) in window to trigger loop detection |
 | `--loop-window <seconds>` | Detection window in seconds |
 | `--alias <path=name>` | Set a project alias: `--alias "/path/to/repo=MyApp"` |
 | `--remove-alias <path>` | Remove a project alias |
+| `--retention-days <days>` | Delete events and turns older than this many days (0 = keep everything). Session totals are kept |
 | `--webhook <url>` | Set webhook URL for alerts. Use `"off"` to disable. |
 
 **Example:**
@@ -368,12 +369,13 @@ claudestat roast --stats --months 3
 
 ## `claudestat setup`
 
-One-command setup: install hooks + register system service.
+One-command setup: installs the hooks, registers the login service, starts the daemon and runs `doctor`. Running it again updates an existing install.
 
 ```
 claudestat setup
 claudestat setup --uninstall
 claudestat setup --port 8337
+claudestat setup --no-service
 claudestat setup --reset
 ```
 
@@ -381,6 +383,7 @@ claudestat setup --reset
 |--------|-------------|
 | `--uninstall` | Remove hooks and system service |
 | `--port <number>` | Custom daemon port (default: 7337) |
+| `--no-service` | Start the daemon now, but not at login |
 | `--reset` | Reinstall from scratch (keeps SQLite history) |
 
 ---
@@ -398,7 +401,7 @@ claudestat uninstall
 
 ## `claudestat resume`
 
-Remove the pause signal — allows Claude Code to continue after a quota warning.
+Lift the quota pause until the 5-hour cycle resets. The kill switch works again in the next cycle.
 
 ```
 claudestat resume

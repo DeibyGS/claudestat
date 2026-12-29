@@ -18,6 +18,7 @@ import path from 'path'
 import { type PollableAdapter, type PollSession, type ParsedEvent, registerAdapter, clampGapMs } from './adapter'
 import { getOpencodeDb } from '../paths'
 import { getContextWindow, costFromPricing, type ModelPricing } from '../pricing'
+import { retentionCutoff } from '../config'
 import type { CostUpdate, BlockCostEntry, BillingKind, AssistantTurnRow, CompactionRow } from '../db'
 import { dbOps } from '../db'
 import { findProjectCwdForFile } from '../routes/helpers'
@@ -277,7 +278,9 @@ function importToolEvents(ocDb: ReturnType<typeof openDb>, sessionId: string, ta
     } catch {}
   }
 
+  const oldest = retentionCutoff()
   for (let i = 0; i < entries.length; i++) {
+    if (entries[i].ts < oldest) continue
     const durationMs = i < entries.length - 1 ? Math.max(0, entries[i + 1].ts - entries[i].ts) : 0
     dbOps.insertOcEvent(destId, entries[i].toolName, entries[i].ts, durationMs, entries[i].externalId)
   }

@@ -12,112 +12,65 @@ import fs from 'fs'
 import path from 'path'
 import readline from 'readline'
 import { execSync, spawnSync } from 'child_process'
-import { getClaudeDir, getClaudestatDir, isWindows } from './paths'
-import { readConfig, writeConfig } from './config'
+import { getClaudeDir, getClaudestatDir } from './paths'
+import { readConfig, writeConfig, type ClaudestatConfig } from './config'
+import { hooksInstalled, applyHooks, deployHookScript, getHookScript, removeHooks } from './hooks-config'
 import { runDoctor } from './doctor'
 
 const CLAUDESTAT_DIR = getClaudestatDir()
 const CLAUDE_SETTINGS = path.join(getClaudeDir(), 'settings.json')
-const HOOKS_DIR       = path.join(CLAUDESTAT_DIR, 'hooks')
-const HOOK_SCRIPT     = path.join(HOOKS_DIR, 'event.js')
-
-function installHookScript() {
-  fs.mkdirSync(HOOKS_DIR, { recursive: true })
-
-  // El script original está en el paquete junto a este archivo
-  const source = path.join(__dirname, '..', 'hooks', 'event.js')
-  fs.copyFileSync(source, HOOK_SCRIPT)
-  if (!isWindows) {
-    fs.chmodSync(HOOK_SCRIPT, 0o755)
-  }
-
-  console.log(`✓ Hook script installed → ${HOOK_SCRIPT}`)
-}
-
-function hookEntry(eventType: string, matcher = '.*') {
-  return {
-    matcher,
-    hooks: [{
-      type: 'command',
-      // Usamos el path absoluto para que funcione desde cualquier directorio
-      command: `node "${HOOK_SCRIPT}" ${eventType}`
-    }]
-  }
-}
 
 export function installHooks() {
-  installHookScript()
+  deployHookScript()
+  console.log(`✓ Hook script installed → ${getHookScript()}`)
 
-  // Leer settings.json existente
+  let original: string | null = null
   let settings: Record<string, any> = {}
   try {
-    settings = JSON.parse(fs.readFileSync(CLAUDE_SETTINGS, 'utf8'))
-  } catch {
-    console.error(`\n❌ Could not read ${CLAUDE_SETTINGS}`)
-    console.error('   Make sure Claude Code is installed.\n')
-    process.exit(1)
-  }
-
-  // Backup antes de modificar
-  const backupPath = CLAUDE_SETTINGS + '.bak'
-  fs.copyFileSync(CLAUDE_SETTINGS, backupPath)
-  console.log(`✓ Backup created → ${backupPath}`)
-
-  if (!settings.hooks) settings.hooks = {}
-
-  const hookTypes = ['SessionStart', 'PreToolUse', 'PostToolUse', 'Stop']
-  let added = 0
-
-  for (const hookType of hookTypes) {
-    if (!settings.hooks[hookType]) settings.hooks[hookType] = []
-
-    const exists = settings.hooks[hookType].some(hasClaudestatHook)
-
-    if (!exists) {
-      settings.hooks[hookType].push(hookEntry(hookType))
-      console.log(`✓ Hook configured: ${hookType}`)
-      added++
-    } else {
-      console.log(`  (already installed): ${hookType}`)
+    original = fs.readFileSync(CLAUDE_SETTINGS, 'utf8')
+    settings = JSON.parse(original)
+  } catch (e: any) {
+    // A new Claude Code install has no settings.json yet. A broken one is not
+    // ours to replace.
+    if (e.code !== 'ENOENT') {
+      console.error(`\n❌ Could not read ${CLAUDE_SETTINGS}: ${e.message}`)
+      process.exit(1)
     }
   }
 
-  fs.writeFileSync(CLAUDE_SETTINGS, JSON.stringify(settings, null, 2))
+  const { added, updated } = applyHooks(settings)
+  for (const type of added)   console.log(`✓ Hook configured: ${type}`)
+  for (const type of updated) console.log(`✓ Hook updated: ${type}`)
 
-  if (added > 0) {
-    console.log(`\n✅ ${added} hooks installed.`)
-    console.log('   Restart Claude Code to activate them.\n')
-  } else {
+  if (added.length + updated.length === 0) {
     console.log('\n✅ All hooks already installed.\n')
+    return
   }
+
+  if (original !== null) {
+    fs.writeFileSync(CLAUDE_SETTINGS + '.bak', original)
+    console.log(`✓ Backup created → ${CLAUDE_SETTINGS}.bak`)
+  }
+  fs.mkdirSync(path.dirname(CLAUDE_SETTINGS), { recursive: true })
+  fs.writeFileSync(CLAUDE_SETTINGS, JSON.stringify(settings, null, 2))
+  console.log(`\n✅ ${added.length + updated.length} hooks installed or updated.`)
+  console.log('   Restart Claude Code to activate them.\n')
 }
 
 const CONFIG_PATH = path.join(CLAUDESTAT_DIR, 'config.json')
-
-function hasClaudestatHook(entry: any): boolean {
-  return entry.hooks?.some((h: any) => typeof h.command === 'string' && h.command.includes('claudestat'))
-}
 
 export async function runInstall(opts: { dryRun?: boolean; json?: boolean } = {}): Promise<void> {
   if (opts.json) {
     const cfg = readConfig()
     const installed = fs.existsSync(CONFIG_PATH)
-    let hooksOk = false
-    try {
-      const settings = JSON.parse(fs.readFileSync(CLAUDE_SETTINGS, 'utf8'))
-      hooksOk = Object.values(settings.hooks ?? {}).flat().some(hasClaudestatHook)
-    } catch {}
+    const hooksOk = hooksInstalled()
     console.log(JSON.stringify({ installed, hooksOk, config: cfg }))
     process.exit(0)
   }
 
   if (opts.dryRun) {
     const installed = fs.existsSync(CONFIG_PATH)
-    let hooksOk = false
-    try {
-      const settings = JSON.parse(fs.readFileSync(CLAUDE_SETTINGS, 'utf8'))
-      hooksOk = Object.values(settings.hooks ?? {}).flat().some(hasClaudestatHook)
-    } catch {}
+    const hooksOk = hooksInstalled()
     console.log('\n╔═══════════════════════════════════════════╗')
     console.log('║       claudestat — Install (dry-run)      ║')
     console.log('╚═══════════════════════════════════════════╝\n')
@@ -129,15 +82,21 @@ export async function runInstall(opts: { dryRun?: boolean; json?: boolean } = {}
   }
 
   if (!fs.existsSync(CONFIG_PATH)) {
-    await runWizard()
+    if (await runWizard()) {
+      console.log('\n🩺 Running doctor to verify installation...\n')
+      await runDoctor().catch(() => {})
+    }
   } else {
-    showInstallStatus()
+    // Also the repair path that doctor suggests: adds or updates what is missing
+    installHooks()
     installMcp()
+    showInstallStatus()
   }
   process.exit(0)
 }
 
-export async function runWizard(): Promise<void> {
+/** Config, hooks and MCP server. Returns false when the user cancels. */
+export async function runWizard(): Promise<boolean> {
   const nonInteractive = !process.stdin.isTTY
 
   console.log('\n╔═══════════════════════════════════════════╗')
@@ -158,7 +117,7 @@ export async function runWizard(): Promise<void> {
       const answer = await new Promise<string>(resolve => rl.question('Continue with installation? [Y/n] ', resolve))
       if (answer.trim().toLowerCase() === 'n') {
         console.log('\nInstallation cancelled.\n')
-        return
+        return false
       }
     }
 
@@ -172,21 +131,23 @@ export async function runWizard(): Promise<void> {
     }
 
     // Paso 3: selección de plan
-    let plan: string = 'pro'
+    const cfg = readConfig()
+    let plan  = cfg.plan
     if (!nonInteractive) {
       console.log('\nSelect your Claude plan:')
-      console.log('  1) free   2) pro (default)   3) max5   4) max20')
-      const input = await new Promise<string>(resolve => rl.question('Plan [1-4, default: 2]: ', resolve))
-      const planMap: Record<string, string> = { '1': 'free', '2': 'pro', '3': 'max5', '4': 'max20' }
-      plan = planMap[input.trim()] ?? 'pro'
+      console.log('  1) detect automatically   2) free   3) pro   4) max5   5) max20   6) team   7) enterprise')
+      const input = await new Promise<string>(resolve => rl.question(`Plan [1-7, default: ${plan ?? 'detect'}]: `, resolve))
+      const plans: ClaudestatConfig['plan'][] = [null, 'free', 'pro', 'max5', 'max20', 'team', 'enterprise']
+      const choice = parseInt(input.trim(), 10)
+      if (choice >= 1 && choice <= plans.length) plan = plans[choice - 1]
     }
-    console.log(`✓ Plan: ${plan}`)
+    console.log(`✓ Plan: ${plan ?? 'detected automatically'}`)
 
     // Paso 3b: puerto
-    let port = 7337
+    let port = cfg.port
     if (!nonInteractive) {
       const portInput = await new Promise<string>(resolve =>
-        rl.question(`Port for daemon [default: 7337]: `, resolve)
+        rl.question(`Port for daemon [default: ${port}]: `, resolve)
       )
       const parsed = parseInt(portInput.trim(), 10)
       if (!isNaN(parsed) && parsed >= 1024 && parsed <= 65535) {
@@ -196,10 +157,10 @@ export async function runWizard(): Promise<void> {
     console.log(`✓ Port: ${port}`)
 
     // Paso 3c: kill-switch threshold
-    let threshold = 95
+    let threshold = cfg.killSwitchThreshold
     if (!nonInteractive) {
       const tInput = await new Promise<string>(resolve =>
-        rl.question(`Quota threshold for kill-switch warning [default: 95%]: `, resolve)
+        rl.question(`Quota threshold for kill-switch warning [default: ${threshold}%]: `, resolve)
       )
       const parsed = parseInt(tInput.trim(), 10)
       if (!isNaN(parsed) && parsed >= 50 && parsed <= 100) {
@@ -209,8 +170,7 @@ export async function runWizard(): Promise<void> {
     console.log(`✓ Kill-switch threshold: ${threshold}%`)
 
     // Paso 4: crear config inicial
-    const cfg = readConfig()
-    writeConfig({ ...cfg, plan: plan as any, port, killSwitchThreshold: threshold })
+    writeConfig({ ...cfg, plan, port, killSwitchThreshold: threshold })
     console.log(`✓ Config created → ${CONFIG_PATH}\n`)
   } finally {
     rl.close()
@@ -221,12 +181,7 @@ export async function runWizard(): Promise<void> {
 
   // Paso 6: registrar MCP server en Claude Code
   installMcp()
-
-  // Paso final: doctor
-  console.log('\n🩺 Running doctor to verify installation...\n')
-  try {
-    await runDoctor()
-  } catch {}
+  return true
 }
 
 function installMcp(): void {
@@ -264,32 +219,17 @@ function installMcp(): void {
   }
 }
 
-export function showInstallStatus(): void {
+function showInstallStatus(): void {
   const cfg = readConfig()
 
   console.log('\n╔═══════════════════════════════════════════╗')
   console.log('║         claudestat — Status               ║')
   console.log('╚═══════════════════════════════════════════╝\n')
-  console.log('✅ Already installed. Current config:\n')
+  console.log('✅ Installed. Current config:\n')
   console.log(`   plan:                ${cfg.plan ?? 'auto-detect'}`)
   console.log(`   killSwitchEnabled:   ${cfg.killSwitchEnabled}`)
   console.log(`   killSwitchThreshold: ${cfg.killSwitchThreshold}%`)
-
-  // Verificar si los hooks están en settings.json
-  let hooksOk = false
-  try {
-    const settings = JSON.parse(fs.readFileSync(CLAUDE_SETTINGS, 'utf8'))
-    hooksOk = Object.values(settings.hooks ?? {})
-      .flat()
-      .some(hasClaudestatHook)
-  } catch {}
-
-  console.log(`\n   hooks in settings.json: ${hooksOk ? '✅ installed' : '❌ not found'}`)
-  if (!hooksOk) {
-    console.log('\n   Run `claudestat install` again to reinstall hooks.\n')
-  } else {
-    console.log('')
-  }
+  console.log('')
 }
 
 export function uninstallHooks() {
@@ -306,12 +246,7 @@ export function uninstallHooks() {
     return
   }
 
-  let removed = 0
-  for (const hookType of Object.keys(settings.hooks)) {
-    const before = settings.hooks[hookType].length
-    settings.hooks[hookType] = settings.hooks[hookType].filter((entry: any) => !hasClaudestatHook(entry))
-    removed += before - settings.hooks[hookType].length
-  }
+  const removed = removeHooks(settings)
 
   fs.writeFileSync(CLAUDE_SETTINGS, JSON.stringify(settings, null, 2))
   console.log(`✅ ${removed} claudestat hooks removed.`)

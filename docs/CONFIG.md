@@ -10,7 +10,7 @@ Config is stored at `~/.claudestat/config.json`. You can view or edit it with `c
 |-------|------|---------|-------------|
 | `killSwitchEnabled` | boolean | `false` | Activate/deactivate the blocking hook |
 | `killSwitchThreshold` | number | `95` | Quota % to trigger kill switch (1–100) |
-| `killSwitchForce` | boolean | `false` | Hard-block instead of just warning |
+| `killSwitchForce` | boolean | `false` | Hard-block instead of just warning. Blocks only on usage API data, never on an estimate |
 | `warnThresholds` | number[] | `[70, 85, 95]` | Cycle alert levels: yellow, orange, red |
 | `weeklyWarnThresholds` | number[] | `[50, 75, 90]` | Weekly alert levels |
 | `resetReminderMins` | number | `10` | Minutes before cycle reset reminder (0 = disabled) |
@@ -28,6 +28,7 @@ Config is stored at `~/.claudestat/config.json`. You can view or edit it with `c
 | `errorRunThreshold` | number | `3` | Consecutive identical tool errors that raise an `error_persistence` alert |
 | `projectAliases` | object | `{}` | `{"/path/to/repo": "MyApp"}` |
 | `webhookUrl` | string\|null | `null` | Webhook URL for external alerts (`null` = disabled) |
+| `retentionDays` | number | `0` | Delete events and turns older than this many days, once a day (0 = keep everything). Session totals are kept, but per-tool history before that date is gone |
 
 ---
 
@@ -76,4 +77,5 @@ Only the fields you want to change need to be included. Missing fields use defau
 | Remove an alias | `claudestat config --remove-alias "/path/to/repo"` |
 | Set webhook for alerts | `claudestat config --webhook https://hooks.example.com/xyz` |
 | Disable webhook | `claudestat config --webhook off` |
-| Enable weekly reports | `claudestat config --reports-enabled true --report-frequency weekly` |
+| Keep 90 days of events | `claudestat config --retention-days 90` |
+| Enable weekly reports | Dashboard settings, or `"reportsEnabled": true` in the config file |

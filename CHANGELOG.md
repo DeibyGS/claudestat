@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.26.1] - 2026-12-29
+
+### Fixed
+
+- **The Flow graph stayed dark in the light theme** — its background, nodes, controls and minimap now follow the selected theme
+
+### Changed
+
+- Updated npm dependencies (#140)
+
 ## [1.26.0] - 2026-12-29
 
 ### Fixed

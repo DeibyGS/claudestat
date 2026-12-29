@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, type CSSProperties } from 'react'
 import {
   ReactFlow, Background, Controls, MiniMap,
   type Node, type Edge, MarkerType,
@@ -21,9 +21,26 @@ interface Props {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function modelColor(model?: string): string {
-  if (!model) return '#7d8590'
-  return modelColorFor(model)
+  if (!model) return 'var(--muted)'
+  // Brand colors are tuned for dark; mixing in the text token keeps them readable on light
+  return `color-mix(in srgb, ${modelColorFor(model)} 65%, var(--text))`
 }
+
+// Tokens are CSS variables, so a hex alpha suffix ("#3fb95055") can't be appended to them
+function fade(color: string, pct: number): string {
+  return `color-mix(in srgb, ${color} ${pct}%, transparent)`
+}
+
+// React Flow's own variables, pointed at our tokens. This follows the theme switch
+// without re-rendering, which its colorMode prop would need.
+const FLOW_STYLE = {
+  background: 'var(--ground)',
+  '--xy-controls-button-background-color':       'var(--panel)',
+  '--xy-controls-button-background-color-hover': 'var(--panel-2)',
+  '--xy-controls-button-color':                  'var(--text)',
+  '--xy-controls-button-color-hover':            'var(--text)',
+  '--xy-controls-button-border-color':           'var(--line)',
+} as CSSProperties
 
 function fmtCostNode(usd?: number): string {
   if (!usd || usd <= 0) return '—'
@@ -52,7 +69,7 @@ function buildAgentGraph(
   const hasRunningAgent = openAgents > 0
 
   const rootState   = sessionState
-  const rootColor   = rootState === 'working' ? '#3fb950' : rootState === 'waiting_for_input' ? '#58a6ff' : '#7d8590'
+  const rootColor   = rootState === 'working' ? 'var(--ok)' : rootState === 'waiting_for_input' ? 'var(--accent)' : 'var(--muted)'
   const rootModel   = cost?.model ? shortModel(cost.model) : '—'
   const rootMColor  = modelColor(cost?.model)
   const rootY       = subAgentSessions.length > 1 ? ((subAgentSessions.length - 1) * 120) / 2 : 0
@@ -69,11 +86,11 @@ function buildAgentGraph(
               width: 7, height: 7, borderRadius: '50%', background: rootColor, flexShrink: 0,
               boxShadow: rootState === 'working' ? `0 0 6px ${rootColor}` : undefined,
             }} />
-            <span style={{ fontSize: 11, fontWeight: 700, color: '#e6edf3' }}>{cliLabel}</span>
+            <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text)' }}>{cliLabel}</span>
           </div>
           <span style={{ fontSize: 10, color: rootMColor, fontWeight: 600 }}>{rootModel}</span>
           {(cost?.cost_usd ?? 0) > 0 && (
-            <span style={{ fontSize: 10, color: '#6e7681' }}>{fmtCostNode(cost!.cost_usd)}</span>
+            <span style={{ fontSize: 10, color: 'var(--muted)' }}>{fmtCostNode(cost!.cost_usd)}</span>
           )}
           <span style={{ fontSize: 9, color: rootColor, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
             {rootState === 'working' ? '● working' : rootState === 'waiting_for_input' ? '◎ waiting' : '○ idle'}
@@ -82,11 +99,11 @@ function buildAgentGraph(
       ),
     },
     style: {
-      background: '#0d1117',
-      border: `2px solid ${rootColor}66`,
+      background: 'var(--panel)',
+      border: `2px solid ${fade(rootColor, 40)}`,
       borderRadius: 8,
       padding: 0,
-      boxShadow: rootState === 'working' ? `0 0 14px ${rootColor}22` : undefined,
+      boxShadow: rootState === 'working' ? `0 0 14px ${fade(rootColor, 13)}` : undefined,
     },
   })
 
@@ -98,7 +115,7 @@ function buildAgentGraph(
     const mColor    = modelColor(s.dominant_model)
     const mLabel    = s.dominant_model ? shortModel(s.dominant_model) : '—'
     const nodeId    = `agent-${i}`
-    const edgeColor = isWorking ? '#d29922' : hasCost ? '#3fb95055' : '#21262d'
+    const edgeColor = isWorking ? 'var(--warn)' : hasCost ? fade('var(--ok)', 45) : 'var(--line-2)'
 
     nodes.push({
       id:       nodeId,
@@ -106,14 +123,14 @@ function buildAgentGraph(
       data: {
         label: (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '8px 12px', minWidth: 136 }}>
-            <span style={{ fontSize: 9, color: '#484f58', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+            <span style={{ fontSize: 9, color: 'var(--faint)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
               Sub-agent #{i + 1}
             </span>
             <span style={{ fontSize: 10, color: mColor, fontWeight: 700 }}>{mLabel}</span>
-            <span style={{ fontSize: 10, color: hasCost ? '#6e7681' : '#3d444d' }}>{fmtCostNode(s.total_cost_usd)}</span>
+            <span style={{ fontSize: 10, color: hasCost ? 'var(--muted)' : 'var(--faint)' }}>{fmtCostNode(s.total_cost_usd)}</span>
             <span style={{
               fontSize: 9, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em',
-              color: isWorking ? '#d29922' : hasCost ? '#3fb950' : '#484f58',
+              color: isWorking ? 'var(--warn)' : hasCost ? 'var(--ok)' : 'var(--faint)',
             }}>
               {isWorking ? '● working' : hasCost ? '✓ done' : '○ queued'}
             </span>
@@ -121,8 +138,8 @@ function buildAgentGraph(
         ),
       },
       style: {
-        background: '#090d12',
-        border: `2px solid ${isWorking ? '#d29922' : hasCost ? '#3fb95033' : '#21262d'}`,
+        background: 'var(--panel)',
+        border: `2px solid ${isWorking ? 'var(--warn)' : hasCost ? fade('var(--ok)', 35) : 'var(--line-2)'}`,
         borderRadius: 8,
         padding: 0,
         opacity: hasCost || isWorking ? 1 : 0.55,
@@ -153,28 +170,27 @@ export function DAGView({
   )
 
   return (
-    <div style={{ height: '100%', background: '#0d1117', position: 'relative' }}>
+    <div style={{ height: '100%', background: 'var(--ground)', position: 'relative' }}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
         fitView
         fitViewOptions={{ padding: 0.35 }}
-        style={{ background: '#0d1117' }}
+        style={FLOW_STYLE}
         proOptions={{ hideAttribution: true }}
-        colorMode="dark"
         minZoom={0.25}
         maxZoom={2}
         nodesDraggable={false}
         nodesConnectable={false}
         elementsSelectable={false}
       >
-        <Background color="#1a1f26" gap={24} />
-        <Controls style={{ background: '#161b22', border: '1px solid #21262d' }} />
+        <Background color="var(--line-2)" gap={24} />
+        <Controls style={{ background: 'var(--panel)', border: '1px solid var(--line)' }} />
         {subAgentSessions.length > 5 && (
           <MiniMap
-            style={{ background: '#161b22', border: '1px solid #21262d' }}
-            nodeColor={() => '#1f6feb'}
-            maskColor="#0d111788"
+            style={{ background: 'var(--panel)', border: '1px solid var(--line)' }}
+            nodeColor={() => 'var(--accent)'}
+            maskColor={fade('var(--ground)', 55)}
           />
         )}
       </ReactFlow>
@@ -184,8 +200,8 @@ export function DAGView({
           position: 'absolute', inset: 0, pointerEvents: 'none',
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6,
         }}>
-          <div style={{ fontSize: 13, color: '#6e7681', fontWeight: 500 }}>No sub-agents in this session</div>
-          <div style={{ fontSize: 11, color: '#3d444d' }}>Agent tool calls will appear here in real time</div>
+          <div style={{ fontSize: 13, color: 'var(--muted)', fontWeight: 500 }}>No sub-agents in this session</div>
+          <div style={{ fontSize: 11, color: 'var(--faint)' }}>Agent tool calls will appear here in real time</div>
         </div>
       )}
     </div>

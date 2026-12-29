@@ -1,7 +1,7 @@
 # `@statforge/claudestat` — Programmatic Library API
 
 > **⚠️ @experimental — the public library surface may change in any minor or patch
-> release until v2.0.0.** Pin to exact versions (`"@statforge/claudestat": "1.26.0"`)
+> release until v2.0.0.** Pin to exact versions (`"@statforge/claudestat": "1.26.1"`)
 > until the API stabilizes.
 
 claudestat exposes a TypeScript library entry in addition to the `claudestat` CLI.

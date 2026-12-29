@@ -12,7 +12,7 @@ import fs from 'fs'
 import path from 'path'
 import readline from 'readline'
 import { execSync, spawnSync } from 'child_process'
-import { getClaudeDir, getClaudestatDir } from './paths'
+import { getClaudeDir, getClaudestatDir, isBinary } from './paths'
 import { readConfig, writeConfig, type ClaudestatConfig } from './config'
 import { hooksInstalled, applyHooks, deployHookScript, getHookScript, removeHooks } from './hooks-config'
 import { runDoctor } from './doctor'
@@ -122,7 +122,7 @@ export async function runWizard(): Promise<boolean> {
     }
 
     // Paso 2: versión de Node (require-node.ts ya rechazó las que no sirven)
-    console.log(`✓ Node.js ${process.version}`)
+    if (!isBinary()) console.log(`✓ Node.js ${process.version}`)
 
     // Paso 3: selección de plan
     const cfg = readConfig()
@@ -179,9 +179,10 @@ export async function runWizard(): Promise<boolean> {
 }
 
 function installMcp(): void {
-  const nodeExec  = process.execPath
-  const mcpScript = path.join(__dirname, 'mcp-server.js')
-  const manualCmd = `claude mcp add claudestat -s user -- "${nodeExec}" --disable-warning=ExperimentalWarning "${mcpScript}"`
+  const server = isBinary()
+    ? `"${process.execPath}" mcp`
+    : `"${process.execPath}" --disable-warning=ExperimentalWarning "${path.join(__dirname, 'mcp-server.js')}"`
+  const manualCmd = `claude mcp add claudestat -s user -- ${server}`
 
   try {
     const result = spawnSync('claude', ['mcp', 'list'], { encoding: 'utf8', timeout: 15000 })

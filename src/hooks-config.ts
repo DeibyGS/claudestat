@@ -6,7 +6,7 @@
 
 import fs   from 'fs'
 import path from 'path'
-import { getClaudeDir, getClaudestatDir, isWindows } from './paths'
+import { getClaudeDir, getClaudestatDir, getPackageRoot, isBinary, isWindows } from './paths'
 
 export const HOOK_TYPES = ['SessionStart', 'PreToolUse', 'PostToolUse', 'Stop'] as const
 
@@ -15,11 +15,17 @@ export function getHookScript(): string {
 }
 
 function packagedHookScript(): string {
-  return path.join(__dirname, '..', 'hooks', 'event.js')
+  return path.join(getPackageRoot(), 'hooks', 'event.js')
 }
 
-export function hookCommand(eventType: string): string {
-  return `node "${getHookScript()}" ${eventType}`
+/**
+ * What Claude Code runs for an event. A binary runs the script itself, as its users may not
+ * have Node, and uses `args` to skip the shell: PowerShell cannot run a quoted path.
+ */
+export function hookCommand(eventType: string): { command: string; args?: string[] } {
+  return isBinary()
+    ? { command: process.execPath, args: ['hook', getHookScript(), eventType] }
+    : { command: `node "${getHookScript()}" ${eventType}` }
 }
 
 // Users adapt the command: VAR=value before it, another node name, a redirect after it
@@ -27,13 +33,16 @@ const NODE_BIN    = String.raw`node(?:js|-?\d+)?(?:\.exe)?`
 const OUR_COMMAND = new RegExp(String.raw`^(?:\w+=\S*\s+)*(?:"[^"]*[\\/]${NODE_BIN}"|\S*${NODE_BIN})\s+"?([^"]+?)"?\s+(?:${HOOK_TYPES.join('|')})(?=\s|[;&|>]|$)`)
 
 /**
- * True for `node "<data dir>/hooks/event.js" <EventType>`, under any data dir named
- * after claudestat. Another command on that file (a linter, a copy) is not ours.
+ * True for `node "<data dir>/hooks/event.js" <EventType>`, or the same script and event in
+ * `args`, under any data dir named after claudestat. Another command on that file (a linter, a copy) is not ours.
  */
 export function isClaudestatHook(hook: any): boolean {
   if (typeof hook?.command !== 'string') return false
-  const [, script] = hook.command.match(OUR_COMMAND) ?? []
-  return script !== undefined
+  const [script, eventType] = Array.isArray(hook.args)
+    ? hook.args.slice(-2)
+    : [hook.command.match(OUR_COMMAND)?.[1], undefined]
+  if (hook.args && !HOOK_TYPES.includes(eventType)) return false
+  return typeof script === 'string'
     && (script === getHookScript() || /claudestat[^\\/]*[\\/]+hooks[\\/]+event\.js$/.test(script))
 }
 
@@ -46,10 +55,19 @@ export function allHooksInstalled(settings: any): boolean {
   return HOOK_TYPES.every(t => settings?.hooks?.[t]?.some?.(hasClaudestatHook))
 }
 
-/** Same, for the settings.json on disk; unreadable counts as not installed. */
+/** False when one of our hooks runs a binary that was moved or deleted. */
+export function hookRunnersExist(settings: any): boolean {
+  return HOOK_TYPES.every(t => (settings?.hooks?.[t] ?? [])
+    .flatMap((e: any) => e?.hooks ?? [])
+    .filter(isClaudestatHook)
+    .every((h: any) => !h.args || !path.isAbsolute(h.command) || fs.existsSync(h.command)))
+}
+
+/** Every hook is in the settings.json on disk and can run; unreadable counts as not installed. */
 export function hooksInstalled(): boolean {
   try {
-    return allHooksInstalled(JSON.parse(fs.readFileSync(path.join(getClaudeDir(), 'settings.json'), 'utf8')))
+    const settings = JSON.parse(fs.readFileSync(path.join(getClaudeDir(), 'settings.json'), 'utf8'))
+    return allHooksInstalled(settings) && hookRunnersExist(settings)
   } catch {
     return false
   }
@@ -62,13 +80,17 @@ export function applyHooks(settings: Record<string, any>): { added: string[]; up
   settings.hooks ??= {}
   for (const type of HOOK_TYPES) {
     settings.hooks[type] ??= []
-    const command = hookCommand(type)
+    const { command, args } = hookCommand(type)
     const ours = settings.hooks[type].flatMap((e: any) => e?.hooks ?? []).filter(isClaudestatHook)
     if (ours.length === 0) {
-      settings.hooks[type].push({ matcher: '.*', hooks: [{ type: 'command', command }] })
+      settings.hooks[type].push({ matcher: '.*', hooks: [{ type: 'command', ...hookCommand(type) }] })
       added.push(type)
-    } else if (ours.some((h: any) => h.command !== command)) {
-      for (const h of ours) h.command = command
+    } else if (ours.some((h: any) => h.command !== command || JSON.stringify(h.args) !== JSON.stringify(args))) {
+      for (const h of ours) {
+        h.command = command
+        if (args) h.args = args
+        else delete h.args
+      }
       updated.push(type)
     }
   }

@@ -1,103 +1,71 @@
 /**
- * build-binary.ts — Compila claudestat a binario standalone con Bun
+ * build-binary.ts — Builds the standalone binaries with Bun.
  *
- * Uso:
- *   bun run scripts/build-binary.ts          # build para plataforma actual
- *   bun run scripts/build-binary.ts --all    # build multi-plataforma (requiere Docker)
+ *   bun run scripts/build-binary.ts                       # this platform
+ *   bun run scripts/build-binary.ts --all                 # every platform
+ *   bun run scripts/build-binary.ts --target linux-arm64  # one platform
  *
- * Requisitos:
- *   - Bun >= 1.2 (https://bun.sh)
- *   - Node >= 22 (para build del dashboard)
- *
- * El binario incluye:
- *   - Todo el código TypeScript compilado
- *   - Dependencias de producción (express, chokidar, commander)
- *   - Dashboard build (dashboard/dist/)
- *
- * NOTA: node:sqlite (SQLite nativo de Node 22) no existe en Bun.
- *   Para binarios standalone se usa better-sqlite3 como fallback.
- *   Ver src/db.ts línea 12 — el factory detecta el entorno automáticamente.
+ * Needs Bun >= 1.5 (older versions have no node:sqlite) and the dependencies of the
+ * root and dashboard packages. Output: bin/claudestat-<platform>-<arch>[.exe]
  */
 
-import { execSync } from 'child_process'
-import { existsSync, mkdirSync, cpSync } from 'fs'
-import { join } from 'path'
-import { platform, arch } from 'os'
+import { execFileSync, execSync } from 'child_process'
+import { createHash } from 'crypto'
+import fs from 'fs'
+import path from 'path'
 
-const ROOT = join(import.meta.dirname, '..')
-const DIST = join(ROOT, 'dist')
+const ROOT = path.join(import.meta.dirname, '..')
+const OUT  = path.join(ROOT, 'bin')
 
-type Target = { name: string; target: string }
-
-const TARGETS: Target[] = [
-  { name: `claudestat-macos-arm64`, target: 'bun-darwin-arm64' },
-  { name: `claudestat-macos-x64`,   target: 'bun-darwin-x64' },
-  { name: `claudestat-linux-x64`,   target: 'bun-linux-x64' },
-  { name: `claudestat-linux-arm64`, target: 'bun-linux-arm64' },
-  { name: `claudestat-win-x64.exe`, target: 'bun-windows-x64' },
-]
-
-function step(label: string) {
-  console.log(`\n  • ${label}`)
+const TARGETS: Record<string, string> = {
+  'macos-arm64': 'bun-darwin-arm64',
+  'macos-x64':   'bun-darwin-x64',
+  'linux-x64':   'bun-linux-x64',
+  'linux-arm64': 'bun-linux-arm64',
+  'win-x64':     'bun-windows-x64',
 }
 
-function getCurrentTarget(): Target {
-  const p = platform() === 'darwin' ? 'macos' : platform() === 'win32' ? 'win' : 'linux'
-  const a = arch() === 'arm64' ? 'arm64' : 'x64'
-  const ext = p === 'win' ? '.exe' : ''
-  return { name: `claudestat-${p}-${a}${ext}`, target: `bun-${p === 'macos' ? 'darwin' : p === 'win' ? 'windows' : 'linux'}-${a}` }
+function currentTarget(): string {
+  const os = { darwin: 'macos', win32: 'win' }[process.platform as string] ?? 'linux'
+  return `${os}-${process.arch}`
 }
 
-async function buildBinary(target: Target, outputDir: string) {
-  step(`Compilando ${target.name}...`)
-  execSync(
-    `bun build --compile --target ${target.target} ` +
-    `--outfile ${join(outputDir, target.name)} ` +
-    `${join(DIST, 'index.js')}`,
-    { cwd: ROOT, stdio: 'inherit' }
-  )
-  console.log(`  ✅ ${target.name}`)
-}
+/** Files the CLI reads from the package at run time; inside the binary there is no package. */
+function writeAssets(): void {
+  const dashboard = fs.readdirSync(path.join(ROOT, 'dashboard', 'dist'), { recursive: true, withFileTypes: true })
+    .filter(e => e.isFile())
+    .map(e => path.relative(ROOT, path.join(e.parentPath, e.name)).replaceAll('\\', '/'))
+    .sort()
+  if (!dashboard.includes('dashboard/dist/index.html')) throw new Error('dashboard/dist has no index.html')
 
-async function main() {
-  const args = process.argv.slice(2)
-  const buildAll = args.includes('--all')
-  const outputDir = join(ROOT, 'bin')
-  mkdirSync(outputDir, { recursive: true })
-
-  console.log(`\n╒══════════════════════════════════════╕`)
-  console.log(`│  claudestat — Binary build           │`)
-  console.log(`╘══════════════════════════════════════╛`)
-
-  // 1. Build TypeScript
-  step('Compilando TypeScript...')
-  execSync('npx tsc', { cwd: ROOT, stdio: 'inherit' })
-
-  // 2. Build dashboard
-  step('Compilando dashboard...')
-  execSync('npm run build:dashboard', { cwd: ROOT, stdio: 'inherit' })
-
-  // 3. Copiar dashboard/dist a dist/dashboard (accesible desde binario)
-  step('Copiando dashboard...')
-  const dashboardDist = join(DIST, 'dashboard')
-  if (!existsSync(dashboardDist)) mkdirSync(dashboardDist, { recursive: true })
-  cpSync(join(ROOT, 'dashboard', 'dist'), dashboardDist, { recursive: true })
-
-  // 4. Build binary(es)
-  if (buildAll) {
-    step(`Compilando ${TARGETS.length} plataformas (puede tomar minutos)...`)
-    for (const t of TARGETS) await buildBinary(t, outputDir)
-  } else {
-    const current = getCurrentTarget()
-    step(`Compilando para plataforma actual: ${current.name}`)
-    await buildBinary(current, outputDir)
+  const files: Record<string, string> = {}
+  for (const file of ['package.json', 'hooks/event.js', ...dashboard]) {
+    files[file] = fs.readFileSync(path.join(ROOT, file)).toString('base64')
   }
-
-  console.log(`\n  📁 Binarios en: ${outputDir}/`)
-  console.log(`  ✅ Build complete\n`)
+  const hash = createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 16)
+  fs.writeFileSync(path.join(ROOT, 'dist', 'binary-assets.json'), JSON.stringify({ hash, files }))
 }
 
-main().catch(err => {
-  console.error('Build failed:', err)
-  process.exit(1)
-})
+const args    = process.argv.slice(2)
+const one     = args.includes('--target') ? args[args.indexOf('--target') + 1] : currentTarget()
+const targets = args.includes('--all') ? Object.keys(TARGETS) : [one]
+for (const t of targets) {
+  if (!TARGETS[t]) throw new Error(`Unknown target "${t}". Use one of: ${Object.keys(TARGETS).join(', ')}`)
+}
+
+execSync('npx tsc', { cwd: ROOT, stdio: 'inherit' })
+execSync('npm run build:dashboard:only', { cwd: ROOT, stdio: 'inherit' })
+writeAssets()
+fs.mkdirSync(OUT, { recursive: true })
+for (const t of targets) {
+  const outfile = path.join(OUT, `claudestat-${t}${t.startsWith('win') ? '.exe' : ''}`)
+  // process.execPath is the Bun running this script
+  execFileSync(process.execPath, [
+    'build', '--compile', '--target', TARGETS[t], '--outfile', outfile,
+    // Hooks run inside the user's projects: their bunfig.toml could run code here, their .env redirect us
+    '--no-compile-autoload-bunfig', '--no-compile-autoload-dotenv',
+    path.join(ROOT, 'scripts', 'binary-entry.ts'),
+  ], { cwd: ROOT, stdio: 'inherit' })
+}
+// npm publishes dist/, and only the binaries need this file
+fs.rmSync(path.join(ROOT, 'dist', 'binary-assets.json'))

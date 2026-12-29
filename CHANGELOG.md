@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`claudestat install` did not repair hooks** when a config file existed. It now adds missing hooks and updates old ones, and the daemon refreshes the hook script after an upgrade
 - **Kill switch**: `--alerts false` no longer disables it, an estimated percentage only warns, a pause ends with the 5h cycle even if the daemon is down, and `claudestat resume` lasts until the reset instead of one minute
 - **`claudestat start --watchdog` never restarted the daemon** on npm installs. It also gives up when the port is taken, and `claudestat stop` ends it even between restarts
+- **The standalone binaries did not start** (`ENOENT … package.json`). They now carry the dashboard and the hook script, run the hooks and the MCP server without Node, and every platform runs a full install before a release
 - **Node 22.0–22.12 and 23.0–23.3 crashed with a stack trace** (`node:sqlite` needs a flag there). `engines` now asks for 22.13 or later, and the CLI and the MCP server say which version they need
 - **The daemon did not start when the Node binary is not called `node`** (`node-22`, `nodejs`)
 - **1-hour cache writes were priced as 5-minute ones**, which lowered the cost of turns and blocks

@@ -34,7 +34,9 @@ Restart Claude Code, then open **http://localhost:7337**. Your next session show
 
 `setup` adds the Claude Code hooks and registers a background service that starts at login; it does not need sudo. To do it by hand, run `claudestat install` and then `claudestat start`.
 
-> The package is `@statforge/claudestat`, with the scope. Standalone binaries are on the [releases page](https://github.com/DeibyGS/claudestat/releases/latest).
+> The package is `@statforge/claudestat`, with the scope.
+
+**Without Node.js:** download the binary for your system from the [releases page](https://github.com/DeibyGS/claudestat/releases/latest), put it in your `PATH` as `claudestat` and run `claudestat setup`. On macOS and Linux make it executable first (`chmod +x`); on macOS also run `xattr -d com.apple.quarantine claudestat`, because it is not notarized.
 
 ## What you get
 

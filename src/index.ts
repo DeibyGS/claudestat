@@ -29,14 +29,14 @@ import { runDoctor }                    from './doctor'
 import { runRoast }                  from './roast'
 import { computeProjection, formatProjection } from './cost-projector'
 import { getWeeklyInsightData, renderWeeklyInsight, getUsageInsights, renderInsights, getPrevWeekInsightData } from './insights'
-import { getPidFile, getWatchdogPidFile, isWindows, getClaudestatDir, getDaemonLogFile, selfCommand } from './paths'
+import { getPidFile, getWatchdogPidFile, isWindows, getClaudestatDir, getDaemonLogFile, getPackageRoot, getPackageVersion, installHint, isBinary, selfCommand } from './paths'
 import { resumeFromPause } from './kill-switch'
 import { refreshFromApi } from './quota-tracker'
 import { dbOps } from './db'
 import type { BillingBlock } from './db'
 
 const program  = new Command()
-const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')).version
+const PKG_VERSION = getPackageVersion()
 const PID_FILE = getPidFile()
 const PORT = readConfig().port
 
@@ -82,7 +82,7 @@ if (!SKIP_UPDATE_NOTICE.has(subcommand)) {
   process.exit = ((code?: number) => {
     if ((code ?? 0) === 0 && cachedLatest && semverGt(cachedLatest, PKG_VERSION)) {
       console.log(`\n  ✦ Update available: ${PKG_VERSION} → ${cachedLatest}`)
-      console.log(`    Run: npm install -g @statforge/claudestat\n`)
+      console.log(`    ${isBinary() ? '' : 'Run: '}${installHint()}\n`)
     }
     _exit(code)
   }) as typeof process.exit
@@ -250,7 +250,7 @@ async function checkLatestVersion(): Promise<string | null> {
 }
 
 // Warn if the active binary is outside the current npm global prefix (NVM conflict)
-if (process.env.NVM_DIR || process.env.NVM_HOME) {
+if (!isBinary() && (process.env.NVM_DIR || process.env.NVM_HOME)) {
   try {
     const npmPrefix  = execSync('npm prefix -g', { stdio: 'pipe' }).toString().trim()
     const runningFrom = process.argv[1]
@@ -280,7 +280,7 @@ program
     const latest = await checkLatestVersion()
     if (latest) {
       const isLatest = latest === PKG_VERSION
-      const tag = isLatest ? `\x1b[32mlatest ✓\x1b[0m` : `\x1b[33mlatest: ${latest} — run npm update\x1b[0m`
+      const tag = isLatest ? `\x1b[32mlatest ✓\x1b[0m` : `\x1b[33mlatest: ${latest} — run claudestat update\x1b[0m`
       console.log(`  ${tag}`)
     }
     process.exit(0)
@@ -307,7 +307,7 @@ program
     console.log(`  ✦ Update available: ${PKG_VERSION} → ${latest}`)
 
     try {
-      const changelogPath = path.join(__dirname, '..', 'CHANGELOG.md')
+      const changelogPath = path.join(getPackageRoot(), 'CHANGELOG.md')
       const changelog     = fs.readFileSync(changelogPath, 'utf8')
       const sections      = changelog.split(/^## /m).filter(Boolean)
       const relevant      = sections.filter(s =>
@@ -326,6 +326,11 @@ program
 
     if (opts.dryRun) {
       console.log(`\n  Run \x1b[36mclaudestat update\x1b[0m to install.\n`)
+      process.exit(0)
+    }
+
+    if (isBinary()) {
+      console.log(`\n  ${installHint()}, replace ${process.execPath} and run \x1b[36mclaudestat install && claudestat restart\x1b[0m\n`)
       process.exit(0)
     }
 

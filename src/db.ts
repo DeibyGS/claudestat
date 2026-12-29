@@ -22,8 +22,26 @@ const DB_PATH = process.env.CLAUDESTAT_DB_PATH ?? path.join(CLAUDESTAT_DIR, 'eve
 fs.mkdirSync(CLAUDESTAT_DIR, { recursive: true })
 
 const db = new DatabaseSync(DB_PATH)
-db.prepare('PRAGMA journal_mode=WAL').get()
-db.exec('PRAGMA busy_timeout=5000')
+const BUSY_TIMEOUT_MS    = 5_000
+const UPGRADE_TIMEOUT_MS = 60_000  // another process may be upgrading a large database
+
+db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`)
+enableWal()
+
+/** SQLite does not apply busy_timeout to the switch to WAL, so processes that
+ *  create the database at the same time have to retry it themselves. */
+function enableWal() {
+  const deadline = Date.now() + BUSY_TIMEOUT_MS
+  for (;;) {
+    try {
+      db.prepare('PRAGMA journal_mode=WAL').get()
+      return
+    } catch (err) {
+      if (!/database is locked/i.test((err as Error).message) || Date.now() > deadline) throw err
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)  // synchronous 20 ms sleep
+    }
+  }
+}
 
 // ─── Tool response size cap ────────────────────────────────────────────────────
 
@@ -83,8 +101,10 @@ try { db.exec(`CREATE INDEX IF NOT EXISTS idx_sessions_started  ON sessions(star
 try { db.exec(`CREATE INDEX IF NOT EXISTS idx_sessions_project  ON sessions(project_path)`) } catch {}
 
 // ─── Schema migrations ─────────────────────────────────────────────────────────
-// Each migration runs exactly once, tracked by meta.schema_version.
-// try/catch per migration handles existing installs where columns already exist.
+// Tracked by meta.schema_version. All pending migrations run in one transaction:
+// they all land or none does. Up to v34 every statement must be safe to run again
+// (see REPAIR_VERSION); later migrations run exactly once.
+// Statements are split on ";", so no literal or SQL comment may contain one.
 
 /**
  * Read model for cost aggregates: every session row, plus billable_cost_usd = 0
@@ -160,7 +180,14 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
     CREATE INDEX IF NOT EXISTS idx_intent_files_path ON file_intent_files(file_path);
   ` },
   { version: 20, sql: `ALTER TABLE events ADD COLUMN external_id TEXT` },
-  { version: 21, sql: `CREATE UNIQUE INDEX IF NOT EXISTS idx_events_ext ON events(session_id, external_id) WHERE external_id IS NOT NULL` },
+  // The UPDATE only matters in a repair: without the index, duplicates could get
+  // in. The first event keeps the id; the others stay, without one.
+  { version: 21, sql: `
+    UPDATE events SET external_id = NULL
+    WHERE external_id IS NOT NULL
+      AND id NOT IN (SELECT MIN(id) FROM events WHERE external_id IS NOT NULL GROUP BY session_id, external_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_events_ext ON events(session_id, external_id) WHERE external_id IS NOT NULL
+  ` },
   { version: 22, sql: `ALTER TABLE sessions ADD COLUMN context_used INTEGER DEFAULT 0` },
   { version: 23, sql: `ALTER TABLE sessions ADD COLUMN context_window INTEGER DEFAULT 0` },
   { version: 24, sql: `
@@ -249,15 +276,56 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
   { version: 34, sql: `ALTER TABLE assistant_turns ADD COLUMN files_touched TEXT` },
 ]
 
-function runMigrations() {
-  const row = db.prepare(`SELECT value FROM meta WHERE key = 'schema_version'`).get() as { value: string } | undefined
-  const currentVersion = row ? parseInt(row.value, 10) : 0
-  const upsertVersion  = db.prepare(`INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+/**
+ * Up to v34 a failed migration was still recorded as done, so a database stamped
+ * with an older version may lack any piece. Those replay every migration once.
+ */
+const REPAIR_VERSION = 35
+const LATEST_VERSION = Math.max(REPAIR_VERSION, ...MIGRATIONS.map(m => m.version))
 
-  for (const m of MIGRATIONS) {
-    if (m.version <= currentVersion) continue
-    try { db.exec(m.sql) } catch { /* column/table already exists on prior installs */ }
-    upsertVersion.run(String(m.version))
+function schemaVersion(): number {
+  const row = db.prepare(`SELECT value FROM meta WHERE key = 'schema_version'`).get() as { value: string } | undefined
+  return row ? parseInt(row.value, 10) || 0 : 0
+}
+
+/** Runs each statement on its own, so an existing column does not skip the rest. */
+function applyMigration(sql: string) {
+  for (const statement of sql.split(';')) {
+    if (!statement.trim()) continue
+    try {
+      db.exec(statement)
+    } catch (err) {
+      // SQLite undoes only the failed statement; the transaction goes on
+      if (!/duplicate column name/i.test((err as Error).message)) throw err
+    }
+  }
+}
+
+function runMigrations() {
+  if (schemaVersion() >= LATEST_VERSION) return
+
+  let step = 'start'
+  db.exec(`PRAGMA busy_timeout=${UPGRADE_TIMEOUT_MS}`)
+  try {
+    // IMMEDIATE takes the write lock now, so processes starting together queue up
+    db.exec('BEGIN IMMEDIATE')
+    const current = schemaVersion()  // again: another process may have just migrated
+    const done    = current < REPAIR_VERSION ? 0 : current
+    if (current < LATEST_VERSION) {
+      for (const m of MIGRATIONS) {
+        if (m.version <= done) continue
+        step = `migration ${m.version}`
+        applyMigration(m.sql)
+      }
+      step = 'commit'
+      db.prepare(`INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(String(LATEST_VERSION))
+    }
+    db.exec('COMMIT')
+  } catch (err) {
+    try { db.exec('ROLLBACK') } catch { /* BEGIN failed, or SQLite already rolled back */ }
+    throw new Error(`claudestat could not upgrade its database: ${step} failed (${(err as Error).message}). Your data was not changed. Database: ${DB_PATH}`)
+  } finally {
+    db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`)
   }
 }
 

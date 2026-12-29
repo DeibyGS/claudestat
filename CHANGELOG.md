@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`claudestat start --watchdog` never restarted the daemon** on npm installs. It also gives up when the port is taken, and `claudestat stop` ends it even between restarts
 - **The standalone binaries did not start** (`ENOENT … package.json`). They now carry the dashboard and the hook script, run the hooks and the MCP server without Node, and every platform runs a full install before a release
 - **Node 22.0–22.12 and 23.0–23.3 crashed with a stack trace** (`node:sqlite` needs a flag there). `engines` now asks for 22.13 or later, and the CLI and the MCP server say which version they need
+- **An interrupted database upgrade broke every later start** (`no such column: input_tokens`). An upgrade now applies completely or not at all, and databases already left half-upgraded are repaired on the next start
 - **The daemon did not start when the Node binary is not called `node`** (`node-22`, `nodejs`)
 - **1-hour cache writes were priced as 5-minute ones**, which lowered the cost of turns and blocks
 - **Alerts**: context alerts no longer arrive twice or with alerts off, orchestrator alerts no longer repeat every minute, old sessions no longer trigger them on the first start, amounts like `$12.50` show correctly on Linux, and "days left" uses your real weekly pace

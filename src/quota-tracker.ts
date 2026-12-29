@@ -60,6 +60,9 @@ export interface QuotaData {
   cycleResetAt:    number   // timestamp absoluto del próximo reset (rolling window)
   /** S7 — 'api' cuando cycleResetAt viene del OAuth usage API (resets_at real); 'estimated' en fallback (grid alineado a epoch). */
   cycleResetSource: 'api' | 'estimated'
+  /** Last cyclePct from the usage API in this cycle, null without one. Usage never
+   *  drops before the reset, so it stays a valid minimum after the API stops answering. */
+  cycleRealPct:    number | null
   cycleStartTs:    number   // timestamp (ms) del primer mensaje del ciclo actual
   // Semanal por modelo (horas de actividad en ventanas de 5 min)
   weeklyHoursSonnet: number
@@ -70,6 +73,7 @@ export interface QuotaData {
   weeklyTokensHaiku:  number
   weeklyLimitSonnet:  number
   weeklyLimitOpus:    number
+  weeklyResetAt:      number    // API resets_at, or next Monday 00:00 local without it
   weeklyPctAll:       number    // % combinado Sonnet+Opus (coincide con claude.ai "Todos los modelos")
   /** Top models of the week by estimated cost share (cache included), desc. */
   weeklyModels:       WeeklyModelShare[]
@@ -104,6 +108,24 @@ function getWeekStart(now: number): number {
   return d.getTime()
 }
 
+/** Adds calendar days, not 7 × 24h: a DST change would shift the hour. */
+function nextWeekStart(weekStart: number): number {
+  const d = new Date(weekStart)
+  d.setDate(d.getDate() + 7)
+  return d.getTime()
+}
+
+/**
+ * Days until the weekly quota runs out at the pace of this week, capped at the
+ * reset. Null when there is no usage to project from.
+ */
+export function weeklyDaysLeft(pct: number, resetAt: number, now = Date.now()): number | null {
+  const untilReset = resetAt - now
+  const elapsed    = WEEK_MS - untilReset
+  if (pct <= 0 || elapsed <= 0 || untilReset <= 0) return null
+  return Math.min((100 - pct) * elapsed / pct, untilReset) / (24 * 60 * 60 * 1000)
+}
+
 // ─── Entrada mínima del JSONL ─────────────────────────────────────────────────
 
 interface ParsedEntry {
@@ -114,6 +136,7 @@ interface ParsedEntry {
   outputTokens?: number
   cacheReadTokens?:   number
   cacheCreateTokens?: number
+  cacheCreate1hTokens?: number
 }
 
 // ─── Parser de un archivo JSONL ───────────────────────────────────────────────
@@ -167,6 +190,7 @@ function parseJSONLFile(filePath: string): ParsedEntry[] {
           outputTokens: usage?.output_tokens ?? 0,
           cacheReadTokens:   usage?.cache_read_input_tokens     ?? 0,
           cacheCreateTokens: usage?.cache_creation_input_tokens ?? 0,
+          cacheCreate1hTokens: usage?.cache_creation?.ephemeral_1h_input_tokens ?? 0,
         })
       }
     } catch {
@@ -192,6 +216,7 @@ export function weeklyModelShares(entries: ParsedEntry[], weekStart: number, top
       output_tokens:               e.outputTokens      ?? 0,
       cache_read_input_tokens:     e.cacheReadTokens   ?? 0,
       cache_creation_input_tokens: e.cacheCreateTokens ?? 0,
+      cache_creation: { ephemeral_1h_input_tokens: e.cacheCreate1hTokens ?? 0 },
     }
     const cost = costFromPricing(pricingForUsage(e.model, usage), usage)
     if (cost > 0) costByModel.set(e.model, (costByModel.get(e.model) ?? 0) + cost)
@@ -229,7 +254,12 @@ function detectPlan(entries: ParsedEntry[]): ClaudePlan {
 
 const PROJECTS_DIR = path.join(getClaudeDir(), 'projects')
 
+// Parsed files by path. A long session's JSONL only grows while it is active, so
+// each refresh re-parses the changed files instead of two weeks of history.
+let parsedFiles = new Map<string, { mtime: number; size: number; entries: ParsedEntry[] }>()
+
 function readAllEntries(sinceTs: number): ParsedEntry[] {
+  const stillPresent: typeof parsedFiles = new Map()
   const all: ParsedEntry[] = []
   try {
     if (!fs.existsSync(PROJECTS_DIR)) return all
@@ -253,26 +283,34 @@ function readAllEntries(sinceTs: number): ParsedEntry[] {
           try {
             if (!fs.existsSync(subdir)) continue
             // Recopilar archivos con su mtime para ordenar por recencia y limitar
-            const candidates: { path: string; mtime: number }[] = []
+            const candidates: { path: string; mtime: number; size: number }[] = []
             for (const file of fs.readdirSync(subdir)) {
               if (!file.endsWith('.jsonl')) continue
               if (!file.includes('-') || file.length < 15) continue
               try {
-                const mtime = fs.statSync(path.join(subdir, file)).mtimeMs
+                const { mtimeMs: mtime, size } = fs.statSync(path.join(subdir, file))
                 if (mtime < sinceTs - WEEK_MS) continue
-                candidates.push({ path: path.join(subdir, file), mtime })
+                candidates.push({ path: path.join(subdir, file), mtime, size })
               } catch { continue }
             }
             // Procesar solo los 300 más recientes — evita bloquear el event loop
             candidates
               .sort((a, b) => b.mtime - a.mtime)
               .slice(0, 300)
-              .forEach(c => all.push(...parseJSONLFile(c.path)))
+              .forEach(c => {
+                const known = parsedFiles.get(c.path)
+                const parsed = known && known.mtime === c.mtime && known.size === c.size
+                  ? known
+                  : { mtime: c.mtime, size: c.size, entries: parseJSONLFile(c.path) }
+                stillPresent.set(c.path, parsed)
+                for (const e of parsed.entries) all.push(e)
+              })
           } catch { /* subdir inaccesible */ }
         }
       } catch { /* directorio inaccesible */ }
     }
   } catch { /* PROJECTS_DIR inaccesible */ }
+  parsedFiles = stillPresent
   return all
 }
 
@@ -311,7 +349,7 @@ interface UsageAPIResponse {
 // cache, so without this the daemon would retry on every 60s tick.
 let lastFetchAttempt = 0
 
-let apiCache: { cyclePct: number; weeklyPctAll: number; cycleResetAt: number; ts: number } | null = null
+let apiCache: { cyclePct: number; weeklyPctAll: number; cycleResetAt: number; weeklyResetAt?: number; ts: number } | null = null
 
 /**
  * Llama a la API de Anthropic para obtener los % de quota exactos que muestra claude.ai.
@@ -357,6 +395,7 @@ export async function refreshFromApi(): Promise<void> {
       cyclePct:     Math.round(fh.utilization),
       weeklyPctAll: data.seven_day != null ? Math.round(data.seven_day.utilization) : 0,
       cycleResetAt: fh.resets_at ? new Date(fh.resets_at).getTime() : 0,
+      weeklyResetAt: data.seven_day?.resets_at ? new Date(data.seven_day.resets_at).getTime() : 0,
       ts:           Date.now(),
     }
     try { fs.writeFileSync(API_DISK_CACHE, JSON.stringify(apiCache), 'utf8') } catch { }
@@ -366,7 +405,7 @@ export async function refreshFromApi(): Promise<void> {
 
 // ─── Caché de 30 segundos ─────────────────────────────────────────────────────
 
-let cache: { data: QuotaData; ts: number } | null = null
+let cache: { data: QuotaData; ts: number; plan?: ClaudePlan } | null = null
 const CACHE_TTL = 30_000  // 30 segundos
 
 // ─── Función principal ────────────────────────────────────────────────────────
@@ -379,8 +418,7 @@ const CACHE_TTL = 30_000  // 30 segundos
 export function computeQuota(forcePlan?: ClaudePlan): QuotaData {
   const now = Date.now()
 
-  // Devolver caché si está fresco y no se fuerza plan
-  if (!forcePlan && cache && now - cache.ts < CACHE_TTL) {
+  if (cache && cache.plan === forcePlan && now - cache.ts < CACHE_TTL) {
     return cache.data
   }
 
@@ -389,7 +427,7 @@ export function computeQuota(forcePlan?: ClaudePlan): QuotaData {
     try {
       const raw  = fs.readFileSync(API_DISK_CACHE, 'utf8')
       const disk = JSON.parse(raw) as typeof apiCache
-      if (disk && apiCacheValid(now - disk.ts)) apiCache = disk
+      if (disk && disk.ts > (apiCache?.ts ?? 0)) apiCache = disk
     } catch { }
   }
 
@@ -480,6 +518,7 @@ export function computeQuota(forcePlan?: ClaudePlan): QuotaData {
     cyclePrompts:       cycleEntries.filter(e => e.type === 'human').length,
     cycleLimit:        limits.prompts5h,
     cyclePct:          resolvedCyclePct,
+    cycleRealPct:      apiFresh || (apiCache != null && apiCache.cycleResetAt > now) ? apiCache!.cyclePct : null,
     cycleTokens,
     cycleLimitTokens: limits.tokens5h,
     cycleResetMs:     resolvedCycleResetMs,
@@ -494,6 +533,7 @@ export function computeQuota(forcePlan?: ClaudePlan): QuotaData {
     weeklyTokensHaiku,
     weeklyLimitSonnet: limits.weeklyHoursSonnet,
     weeklyLimitOpus:   limits.weeklyHoursOpus,
+    weeklyResetAt:     apiFresh && (apiCache!.weeklyResetAt ?? 0) > now ? apiCache!.weeklyResetAt! : nextWeekStart(weekStart),
     weeklyPctAll:      resolvedWeeklyPctAll,
     weeklyModels:      weeklyModelShares(entries, weekStart),
     burnRateTokensPerMin,
@@ -502,7 +542,7 @@ export function computeQuota(forcePlan?: ClaudePlan): QuotaData {
     computedAt:        now,
   }
 
-  cache = { data, ts: now }
+  cache = { data, ts: now, plan: forcePlan }
   return data
 }
 

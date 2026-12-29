@@ -20,8 +20,8 @@ import fs     from 'fs'
 import os     from 'os'
 import { dbOps }                                                    from './db'
 import { startEnricher, stopEnricher }                                        from './enricher'
-import { readConfig, getWarnLevel }                                 from './config'
-import { computeQuota, refreshFromApi }                                              from './quota-tracker'
+import { readConfig, getWarnLevel, retentionCutoff }                                 from './config'
+import { computeQuota, refreshFromApi, weeklyDaysLeft }                                              from './quota-tracker'
 import { sendDesktopNotification, sendWebhookAlert } from './notifier'
 import { eventsRouter, onCostUpdate, onCompactDetected, setSessionTracker }            from './routes/events'
 import { createSessionTracker }                                                          from './session-tracker'
@@ -36,16 +36,20 @@ import { replayRouter }                                               from './ro
 import { intentsRouter }                                             from './routes/intents'
 import { orchestrationRouter }                                        from './routes/orchestration'
 import { getProjectsCached, invalidateProjectsCache }               from './cache/projects-cache'
+import { localOnly }                                                  from './middleware/local-only'
+import { clearPauseSignal, updatePauseSignal }                                          from './kill-switch'
+import { refreshDeployedHookScript }                                  from './hooks-config'
 import { stopRateLimiter }                                            from './middleware/rate-limiter'
 import { summarizeSession }                                         from './summarizer'
-import { getPidFile, getClaudestatDir, getDashboardDir, portCheckCmd, writePortFile, getPauseSignalFile, getOpencodeDir, isWindows }            from './paths'
+import { getPidFile, getClaudestatDir, getDashboardDir, portCheckCmd, writePortFile, getOpencodeDir, isWindows }            from './paths'
 import { logger } from './logger'
 import { getAlertState, persistAlertState } from './alert-persist'
-import { CONTEXT_THRESHOLDS } from './pricing'
 
 const PORT = readConfig().port
 const app  = express()
-app.use(express.json())
+app.use(localOnly)
+// The 100kb default drops PostToolUse events with large tool output
+app.use(express.json({ limit: '10mb' }))
 
 // ─── Shutdown graceful (cross-platform, no depende de SIGTERM) ────────────────
 
@@ -147,6 +151,17 @@ let reportInterval:       ReturnType<typeof setInterval> | null = null
 let alertInterval:        ReturnType<typeof setInterval> | null = null
 let intentCleanupInterval: ReturnType<typeof setInterval> | null = null
 let intentWatchInterval: ReturnType<typeof setInterval> | null = null
+let retentionTimeout:  ReturnType<typeof setTimeout>  | null = null
+let retentionInterval: ReturnType<typeof setInterval> | null = null
+
+function applyRetention(): void {
+  try {
+    const cutoff = retentionCutoff()
+    if (cutoff === 0) return
+    const r = dbOps.purgeDetailBefore(cutoff)
+    if (r.events + r.turns > 0) logger.info(`Retention: removed ${r.events} events and ${r.turns} turns from before ${new Date(cutoff).toISOString().slice(0, 10)}`)
+  } catch (err) { logger.error(`Retention failed: ${err}`) }
+}
 
 // Detección de cierre de sesión por reemplazo (1 notificación por sesión).
 // Se crea al arrancar: inyecta la notificación y queda accesible para shutdown.
@@ -181,6 +196,8 @@ function shutdown(server: import('http').Server) {
   if (alertInterval)          { clearInterval(alertInterval);          alertInterval          = null }
   if (intentCleanupInterval)  { clearInterval(intentCleanupInterval);  intentCleanupInterval  = null }
   if (intentWatchInterval)    { clearInterval(intentWatchInterval);    intentWatchInterval    = null }
+  if (retentionTimeout)       { clearTimeout(retentionTimeout);        retentionTimeout       = null }
+  if (retentionInterval)      { clearInterval(retentionInterval);      retentionInterval      = null }
   _prevHashes.clear()
   cleanPid()
   server.close(() => {})
@@ -199,7 +216,16 @@ let _resetReminderFired = false
 let _weeklyThresholdsFired = new Set<number>()
 let _lastWeeklyPctSeen = 0
 let _lastCycleResetAt  = 0
-let _contextThresholdsFired = new Map<string, Set<number>>()
+// Orchestrator states already notified ("project:state"); removed when the state clears
+let _orchAlertsFired = new Set<string>()
+
+function notifyOrchOnce(key: string, active: boolean, title: string, body: string): void {
+  if (active === _orchAlertsFired.has(key)) return
+  if (active) { _orchAlertsFired.add(key); sendDesktopNotification(title, body) }
+  else _orchAlertsFired.delete(key)
+  getAlertState().orchAlertsFired = [..._orchAlertsFired]
+  persistAlertState()
+}
 
 function checkAlertLevel(
   level: 'yellow' | 'orange' | 'red' | null,
@@ -227,9 +253,7 @@ function startAlertPolling() {
   _resetReminderFired   = as.resetReminderFired
   _lastWeeklyPctSeen    = as.lastWeeklyPctSeen
   _lastCycleResetAt     = as.lastCycleResetAt
-  for (const [sid, ths] of Object.entries(as.contextThresholdsFired)) {
-    _contextThresholdsFired.set(sid, new Set(ths))
-  }
+  _orchAlertsFired      = new Set(as.orchAlertsFired)
 
   function saveState() {
     const s = getAlertState()
@@ -239,9 +263,6 @@ function startAlertPolling() {
     s.resetReminderFired     = _resetReminderFired
     s.lastCycleResetAt       = _lastCycleResetAt
     s.lastWeeklyPctSeen      = _lastWeeklyPctSeen
-    s.contextThresholdsFired = Object.fromEntries(
-      Array.from(_contextThresholdsFired.entries()).map(([k, v]) => [k, Array.from(v)])
-    )
     persistAlertState()
   }
 
@@ -253,9 +274,16 @@ function startAlertPolling() {
       refreshFromApi().catch(() => {}) // silent — errors logged inside refreshFromApi
 
       const cfg  = readConfig()
+      if (!cfg.killSwitchEnabled) clearPauseSignal()
+      if (!cfg.alertsEnabled && !cfg.killSwitchEnabled) return
+      const data = computeQuota(cfg.plan ?? undefined)
+
+      // Before the alerts switch: `--alerts false` must not disable the kill switch
+      const killSwitch = updatePauseSignal(cfg, data)
+      if (killSwitch.blocked) broadcast({ type: 'kill_switch', payload: { blocked: true, reason: killSwitch.reason } })
+
       if (!cfg.alertsEnabled) return
 
-      const data = computeQuota(cfg.plan ?? undefined)
       const resetMins = Math.ceil(data.cycleResetMs / 60_000)
 
       // Detect cycle reset — clear level tracking so new cycle can fire fresh
@@ -325,7 +353,7 @@ function startAlertPolling() {
       for (const th of WEEKLY_THRESHOLDS) {
         if (weeklyPct >= th && !_weeklyThresholdsFired.has(th)) {
           _weeklyThresholdsFired.add(th)
-          const daysLeft = parseFloat((7 * (100 - weeklyPct) / 100).toFixed(1))
+          const daysLeft = weeklyDaysLeft(weeklyPct, data.weeklyResetAt)
           const weekInsight = dbOps.getWeeklyInsight(7)
           const dailyBurn = weekInsight ? weekInsight.total_cost / 7 : 0
           const planLabel = data.detectedPlan === 'pro' ? 'Pro'
@@ -336,7 +364,7 @@ function startAlertPolling() {
           const burnStr = dailyBurn < 0.005 ? '$0.00' : `$${dailyBurn.toFixed(2)}`
           sendDesktopNotification(
             'claudestat — Weekly plan usage',
-            `Plan ${planLabel} · ${weeklyPct}% weekly · ~${daysLeft} days left · burn: ${burnStr}/day`
+            `Plan ${planLabel} · ${weeklyPct}% weekly${daysLeft === null ? '' : ` · ~${daysLeft.toFixed(1)} days left`} · burn: ${burnStr}/day`
           )
           saveState()
         }
@@ -360,41 +388,6 @@ function startAlertPolling() {
         }
       }
 
-      // ── Context percentage alerts ────────────────────────────────────────────
-      try {
-        const session = dbOps.getLatestClaudeSession()
-        if (session && session.context_window && session.context_window > 0 && session.context_used != null) {
-          if (!_contextThresholdsFired.has(session.id)) {
-            _contextThresholdsFired.set(session.id, new Set())
-          }
-          const fired = _contextThresholdsFired.get(session.id)!
-          const pct = Math.round((session.context_used / session.context_window) * 100)
-          if (pct >= 50) {
-            for (const th of CONTEXT_THRESHOLDS) {
-              if (pct >= th && !fired.has(th)) {
-                fired.add(th)
-                saveState()
-                logger.warn(`[claudestat] Context at ${pct}% (${session.context_used.toLocaleString()} / ${session.context_window.toLocaleString()} tokens) — threshold ${th}%`)
-                process.stderr.write(`\x1b[33m[claudestat] ⚠️  Context at ${pct}% — ${session.context_used.toLocaleString()} / ${session.context_window.toLocaleString()} tokens\x1b[0m\n`)
-                sendDesktopNotification(
-                  'claudestat — Context usage alert',
-                  `Context at ${th}% (${pct}%) — ${session.context_used.toLocaleString()} / ${session.context_window.toLocaleString()} tokens`
-                )
-                broadcast({
-                  type: 'context_threshold',
-                  payload: {
-                    session_id: session.id,
-                    pct, threshold: th,
-                    context_used: session.context_used,
-                    context_window: session.context_window
-                  }
-                })
-              }
-            }
-          }
-        }
-      } catch { /* context check non-critical */ }
-
       // ── Orchestration alerts ──────────────────────────────────────────────
       try {
         const projFile = path.join(getOpencodeDir(), 'projects.json')
@@ -407,18 +400,16 @@ function startAlertPolling() {
               const wf = JSON.parse(fs.readFileSync(wfPath, 'utf-8'))
               if (!wf?.version || wf.version < 2) continue
 
-              if (wf.phase_retry_count >= 3 && wf.phase_status !== 'done') {
-                sendDesktopNotification(
-                  'Orchestrator — Loop breaker',
-                  `${name}: Fase "${wf.current_phase}" con ${wf.phase_retry_count} correcciones consecutivas`
-                )
-              }
-              if (wf.phase_status === 'interrupted') {
-                sendDesktopNotification(
-                  'Orchestrator — Interrupted',
-                  `${name}: Orquestación interrumpida — usa --resume para retomar`
-                )
-              }
+              notifyOrchOnce(
+                `${name}:loop`, wf.phase_retry_count >= 3 && wf.phase_status !== 'done',
+                'Orchestrator — Loop breaker',
+                `${name}: phase "${wf.current_phase}" has ${wf.phase_retry_count} consecutive corrections`
+              )
+              notifyOrchOnce(
+                `${name}:interrupted`, wf.phase_status === 'interrupted',
+                'Orchestrator — Interrupted',
+                `${name}: orchestration interrupted — use --resume to continue`
+              )
               if (wf.waiting_for_user) {
                 broadcast({
                   type: 'orchestration_alert',
@@ -430,15 +421,6 @@ function startAlertPolling() {
         }
       } catch { /* orchestration check non-critical */ }
 
-      // Write or remove pause signal file based on kill switch state
-      const signalFile = getPauseSignalFile()
-      if (cfg.killSwitchEnabled && data.cyclePct >= cfg.killSwitchThreshold) {
-        const msg = `Quota at ${data.cyclePct}% — threshold is ${cfg.killSwitchThreshold}%. Resets in ${Math.ceil(data.cycleResetMs / 60_000)}m.`
-        try { fs.writeFileSync(signalFile, msg) } catch {}
-        broadcast({ type: 'kill_switch', payload: { blocked: true, reason: msg } })
-      } else {
-        try { fs.unlinkSync(signalFile) } catch {}
-      }
     } catch {
       // quota read failed — ignore
     }
@@ -487,6 +469,14 @@ export function startDaemon() {
         markInsightShown()
       } catch { /* insight is non-critical */ }
     })
+
+    try {
+      if (refreshDeployedHookScript()) logger.info('Hook script updated to this version')
+    } catch (err) { logger.warn(`Could not update the hook script: ${err}`) }
+
+    // After the startup re-read of the JSONL files, then once a day
+    retentionTimeout  = setTimeout(applyRetention, 5 * 60_000)
+    retentionInterval = setInterval(applyRetention, 24 * 60 * 60_000)
 
     // Etiquetar sesiones históricas que no tienen proyecto asignado
     migrateSessionProjects()

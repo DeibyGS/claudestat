@@ -10,6 +10,7 @@ import { dbOps }                from '../db'
 import { analyzeSession }       from '../intelligence'
 import { computeMetaStats, getMetaHistory } from '../meta-stats'
 import { computeQuota }         from '../quota-tracker'
+import { evaluateKillSwitch }   from '../kill-switch'
 import { readConfig, writeConfig, validateConfig } from '../config'
 import { getSessionPrompts }    from '../enricher'
 import { findJSONLForSession, extractSemanticData, syntheticStopsFor } from '../watchers/claude-code'
@@ -80,28 +81,15 @@ miscRouter.get('/quota', (_req: Request, res: Response) => {
   }
 })
 
-/** Formatea ms a "Xh Ym" legible */
-function formatMs(ms: number): string {
-  const totalMin = Math.ceil(ms / 60_000)
-  const h = Math.floor(totalMin / 60)
-  const m = totalMin % 60
-  return h > 0 ? `${h}h ${m}m` : `${m}m`
-}
-
-// ─── GET /kill-switch — consultado por el hook PreToolUse ─────────────────────
-// Si está bloqueado, el hook hace exit(2) y Claude Code cancela la acción.
+// ─── GET /kill-switch — live state; the hook reads pause.signal instead ───────
 
 miscRouter.get('/kill-switch', (_req: Request, res: Response) => {
   try {
     const cfg  = readConfig()
     const data = computeQuota(cfg.plan ?? undefined)
+    const { blocked, estimated, reason } = evaluateKillSwitch(cfg, data)
 
-    const blocked = cfg.killSwitchEnabled && data.cyclePct >= cfg.killSwitchThreshold
-    const reason  = blocked
-      ? `Quota at ${data.cyclePct}% — kill switch threshold is ${cfg.killSwitchThreshold}%. Resets in ${formatMs(data.cycleResetMs)}.`
-      : undefined
-
-    res.json({ blocked, reason, cyclePct: data.cyclePct })
+    res.json({ blocked, estimated, reason, cyclePct: data.cyclePct })
   } catch {
     res.json({ blocked: false })  // si hay error, no bloquear
   }
@@ -616,7 +604,7 @@ miscRouter.get('/api/blocks', (req: Request, res: Response) => {
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string || '20', 10) || 20))
   // S7 — align the current block to the OAuth usage API's real resets_at; fall back
   // to the epoch-aligned grid (unchanged) when there's no usage API / token / response.
-  const quota = computeQuota()
+  const quota = computeQuota(readConfig().plan ?? undefined)
   const resetsAt = quota.cycleResetSource === 'api' ? quota.cycleResetAt : undefined
   res.json({ blocks: dbOps.getBillingBlocks(limit, resetsAt) })
 })

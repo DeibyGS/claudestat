@@ -1,93 +1,77 @@
 #!/usr/bin/env node
 /**
- * Hook universal de claudetrace.
- * Claude Code lo ejecuta en cada evento del ciclo de vida.
- * Recibe el JSON del evento por stdin y lo reenvía al daemon.
+ * Claude Code runs this script on every lifecycle event. It forwards the event
+ * JSON (stdin) to the local claudestat daemon.
  *
- * Uso: node event.js <TipoEvento>
- * Ejemplo: node event.js PreToolUse
+ * Usage: node event.js <EventType>
  *
- * Kill switch (Phase 6):
- * Para PreToolUse, después de enviar el evento al daemon, consulta GET /kill-switch.
- * Si el daemon responde { blocked: true }, este hook termina con exit(2),
- * lo que hace que Claude Code cancele la acción del tool antes de ejecutarla.
+ * Kill switch: on PreToolUse it also reads ~/.claudestat/pause.signal, written by
+ * the daemon when the quota threshold is reached. It exits 2 (Claude Code cancels
+ * the tool call) only with killSwitchForce on, a percentage from the usage API,
+ * and a signal that has not expired. Every other path exits 0.
  */
 
+const fs   = require('fs')
+const path = require('path')
+
 const eventType = process.argv[2] || 'Unknown'
-const fs = require('fs')
-const os = require('os')
+const dataDir   = process.env.CLAUDESTAT_DATA_DIR || path.join(__dirname, '..')  // deployed to <data dir>/hooks/
 
-// Read port from ~/.claudestat/port (written by daemon on startup). Fallback: 7337.
-let DAEMON_PORT = 7337
-try {
-  const portFile = require('path').join(os.homedir(), '.claudestat', 'port')
-  const raw = fs.readFileSync(portFile, 'utf8').trim()
-  const parsed = parseInt(raw, 10)
-  if (!isNaN(parsed) && parsed >= 1024 && parsed <= 65535) DAEMON_PORT = parsed
-} catch {}
+function daemonPort() {
+  try {
+    const port = parseInt(fs.readFileSync(path.join(dataDir, 'port'), 'utf8').trim(), 10)
+    if (port >= 1024 && port <= 65535) return port
+  } catch {}
+  return 7337
+}
 
-const DAEMON_URL     = `http://localhost:${DAEMON_PORT}/event`
+// Awaited before exiting: process.exit() right after fetch() drops the request.
+// PreToolUse holds up the tool call, so it gets a shorter limit.
+async function send(payload) {
+  try {
+    await fetch(`http://127.0.0.1:${daemonPort()}/event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(eventType === 'PreToolUse' ? 500 : 2000),
+    })
+  } catch {}
+}
+
+function readPause() {
+  try {
+    const signal = JSON.parse(fs.readFileSync(path.join(dataDir, 'pause.signal'), 'utf8'))
+    return Date.now() < signal.expiresAt ? signal : null
+  } catch {
+    return null
+  }
+}
+
+function forceBlockEnabled() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8')).killSwitchForce === true
+  } catch {
+    return false
+  }
+}
 
 let rawData = ''
 process.stdin.on('data', chunk => { rawData += chunk })
-process.stdin.on('end', () => {
+process.stdin.on('end', async () => {
   let hookData = {}
-  try { hookData = JSON.parse(rawData) } catch (_) {}
+  try { hookData = JSON.parse(rawData) } catch {}
 
-  const payload = {
-    type: eventType,
-    ts: Date.now(),
-    ...hookData
+  await send({ type: eventType, ts: Date.now(), ...hookData })
+  if (eventType !== 'PreToolUse') process.exit(0)
+
+  const pause = readPause()
+  if (!pause) process.exit(0)
+
+  process.stderr.write(`\n⚠️  claudestat — quota warning\n   ${pause.message}\n`)
+  if (forceBlockEnabled() && !pause.estimated) {
+    process.stderr.write('   Blocked (killSwitchForce is enabled). Run: claudestat resume\n\n')
+    process.exit(2)
   }
-
-  // Para PreToolUse: enviamos el evento Y leemos el archivo de pausa local.
-  // Si existe pause.signal, mostramos warning y salimos según killSwitchForce.
-  if (eventType === 'PreToolUse') {
-    fetch(DAEMON_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(1500),
-    }).catch(() => null)
-
-    // Check pause signal file (written by daemon when quota threshold reached)
-    const signalFile = require('path').join(os.homedir(), '.claudestat', 'pause.signal')
-    let signalMsg = null
-    try { signalMsg = fs.readFileSync(signalFile, 'utf8').trim() } catch {}
-
-    if (signalMsg) {
-      process.stderr.write(`\n⚠️  claudestat — quota warning\n`)
-      process.stderr.write(`   ${signalMsg}\n`)
-
-      // Read config to check killSwitchForce
-      let forceBlock = false
-      try {
-        const cfgPath = require('path').join(os.homedir(), '.claudestat', 'config.json')
-        const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'))
-        forceBlock = cfg.killSwitchForce === true
-      } catch {}
-
-      if (forceBlock) {
-        process.stderr.write(`   Blocked (killSwitchForce is enabled). Run: claudestat resume\n\n`)
-        process.exit(2)
-      } else {
-        process.stderr.write(`   Continuing. To pause manually: claudestat resume (removes signal)\n\n`)
-        process.exit(0)
-      }
-    } else {
-      process.exit(0)
-    }
-
-  } else {
-    // Para todos los demás tipos (SessionStart, PostToolUse, Stop):
-    // enviar el evento y siempre salir con 0 — NUNCA bloquear a Claude.
-    fetch(DAEMON_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(2000),
-    })
-    .catch(() => {})  // error silencioso
-    .finally(() => process.exit(0))
-  }
+  process.stderr.write('   Continuing. To silence this until the reset: claudestat resume\n\n')
+  process.exit(0)
 })

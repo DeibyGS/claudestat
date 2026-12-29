@@ -10,20 +10,13 @@ import fs   from 'fs/promises'
 import fsSync from 'fs'
 import { type WatcherAdapter, type ParsedEvent, registerAdapter, clampGapMs } from './adapter'
 import { getClaudeDir } from '../paths'
-import { costFromPricing, getContextWindow, pricingForUsage, DEFAULT_MODEL } from '../pricing'
+import { costFromPricing, inputCostFromPricing, getContextWindow, pricingForUsage, DEFAULT_MODEL, type TokenUsage } from '../pricing'
 import { priceUsage } from '../model-pricing'
 import { isDuplicateMessageId, readCostStateUsd, parentSessionIdFromPath } from '../jsonl'
 import type { CostUpdate, JsonlToolUse, CompactionRow } from '../db'
 import type { BlockCostEntry } from '../db'
 
 function projectsDir(): string { return path.join(getClaudeDir(), 'projects') }
-
-interface UsageEntry {
-  input_tokens: number
-  output_tokens: number
-  cache_read_input_tokens: number
-  cache_creation_input_tokens: number
-}
 
 interface FileState {
   offset:       number
@@ -126,7 +119,7 @@ export async function processJSONL(filePath: string): Promise<CostUpdate | null>
         // Same API call is logged once per content block (repeated id + usage)
         if (isDuplicateMessageId(msg.id, seenIds)) continue
 
-        const usage = msg.usage as UsageEntry
+        const usage = msg.usage as TokenUsage
         const model = msg.model ?? DEFAULT_MODEL
         hasNewAssistant = true
 
@@ -158,7 +151,7 @@ export async function processJSONL(filePath: string): Promise<CostUpdate | null>
         const cacheRead = usage.cache_read_input_tokens ?? 0
         const cacheCreate = usage.cache_creation_input_tokens ?? 0
         const out = usage.output_tokens ?? 0
-        lastInputUsd     = (inp * price.input + cacheRead * price.cacheRead + cacheCreate * price.cacheCreate) / M
+        lastInputUsd     = inputCostFromPricing(price, usage)
         lastOutputUsd    = out * price.output / M
         lastInputTokens  = inp + cacheRead + cacheCreate
         lastOutputTokens = out
@@ -418,6 +411,7 @@ export async function extractSemanticData(filePath: string): Promise<SemanticDat
               output_tokens: usage.output_tokens ?? 0,
               cache_read_input_tokens: usage.cache_read_input_tokens ?? 0,
               cache_creation_input_tokens: usage.cache_creation_input_tokens ?? 0,
+              cache_creation: usage.cache_creation,
             })
             priced = priceResult.priced
             cost_usd = priceResult.priced ? priceResult.cost_usd : null
@@ -559,7 +553,7 @@ export async function getAllBlockCostsForSession(sessionId: string, opts: { fres
             if (isDuplicateMessageId(obj.message?.id, seenIds)) continue
             const price = pricingForUsage(model, usage)
             const M = 1_000_000
-            const inUsd = ((usage.input_tokens ?? 0) * price.input + (usage.cache_read_input_tokens ?? 0) * price.cacheRead + (usage.cache_creation_input_tokens ?? 0) * price.cacheCreate) / M
+            const inUsd = inputCostFromPricing(price, usage)
             const outUsd = ((usage.output_tokens ?? 0) * price.output) / M
             const inTok = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
             const outTok = usage.output_tokens ?? 0

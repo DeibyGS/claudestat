@@ -46,6 +46,7 @@ export interface ClaudestatConfig {
   errorRunThreshold:    number          // consecutive identical tool errors that raise error_persistence
   projectAliases:       Record<string, string>   // { "/path/to/repo": "MyApp" }
   webhookUrl:           string | null   // URL para alertas externas (null = desactivado)
+  retentionDays:        number   // delete events and turns older than this; 0 = keep everything
   contextWindowOverrides: Record<string, number>  // { "model-name": 500000 } — per-model context window override
 }
 
@@ -72,6 +73,7 @@ export const DEFAULTS: ClaudestatConfig = {
   errorRunThreshold:    3,
   projectAliases:       {},
   webhookUrl:           null,
+  retentionDays:        0,
   contextWindowOverrides: {},
 }
 
@@ -84,6 +86,12 @@ export function readConfig(): ClaudestatConfig {
   } catch {
     return { ...DEFAULTS }
   }
+}
+
+/** Oldest timestamp that retention keeps; 0 when it is off. */
+export function retentionCutoff(): number {
+  const { retentionDays } = readConfig()
+  return retentionDays > 0 ? Date.now() - retentionDays * 86_400_000 : 0
 }
 
 /** Escribe la config en disco. Crea el directorio si no existe. */
@@ -161,6 +169,11 @@ export function validateConfig(raw: unknown): string | null {
     const v = cfg.errorRunThreshold
     if (typeof v !== 'number' || !Number.isInteger(v) || v < 2 || v > 50)
       return 'errorRunThreshold must be an integer between 2 and 50'
+  }
+  if ('retentionDays' in cfg) {
+    const v = cfg.retentionDays
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 3650)
+      return 'retentionDays must be an integer between 0 and 3650 (0 = keep everything)'
   }
   if ('projectAliases' in cfg) {
     const v = cfg.projectAliases

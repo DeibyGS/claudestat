@@ -14,6 +14,7 @@ import path from 'path'
 import fs from 'fs'
 import { getClaudestatDir } from './paths'
 import { CYCLE_MS } from './quota-tracker'
+import { retentionCutoff } from './config'
 
 export const CLAUDESTAT_DIR = getClaudestatDir()
 const DB_PATH = process.env.CLAUDESTAT_DB_PATH ?? path.join(CLAUDESTAT_DIR, 'events.db')
@@ -478,6 +479,9 @@ const stmts = {
       cost_source          = COALESCE(?, cost_source)
     WHERE id = ?
   `),
+
+  purgeEvents: db.prepare(`DELETE FROM events WHERE ts < ?`),
+  purgeTurns:  db.prepare(`DELETE FROM assistant_turns WHERE ts < ?`),
 
   // A row whose external_id (CC tool_use id) is already stored is skipped
   insertEvent: db.prepare(`
@@ -1111,13 +1115,16 @@ export const dbOps = {
     return Number(res.lastInsertRowid)
   },
 
-  /** Stores JSONL tool calls not already seen; returns the ones actually inserted. */
+  /** Stores JSONL tool calls not already seen; returns the ones actually inserted.
+   *  A re-read of old files must not bring back what retention deleted. */
   insertJsonlToolEvents(sessionId: string, parentId: string | null, uses: JsonlToolUse[], windowMs = 5_000): JsonlToolUse[] {
     const inserted: JsonlToolUse[] = []
+    const oldest = retentionCutoff()
     // one transaction per poll: a startup re-read can carry thousands of calls
     db.exec('BEGIN')
     try {
       for (const u of uses) {
+        if (u.ts < oldest) continue
         const r = stmts.insertJsonlToolEvent.run({
           sid: sessionId, name: u.name, input: u.input, ts: u.ts, id: u.id,
           parent: parentId ?? sessionId, window: windowMs,
@@ -1463,6 +1470,7 @@ export const dbOps = {
 
   upsertAssistantTurns(sessionId: string, turns: AssistantTurnRow[]) {
     db.prepare(`DELETE FROM assistant_turns WHERE session_id = ?`).run(sessionId)
+    const oldest = retentionCutoff()
     const insert = db.prepare(`
       INSERT INTO assistant_turns (
         session_id, turn_index, ts, text_preview, tool_calls, error_count, output_chars, context_used,
@@ -1473,6 +1481,7 @@ export const dbOps = {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     for (const t of turns) {
+      if (t.ts !== undefined && t.ts < oldest) continue
       insert.run(
         sessionId, t.turn_index, t.ts ?? null, t.text_preview ?? null, JSON.stringify(t.tool_calls ?? []),
         t.error_count, t.output_chars, t.context_used,
@@ -1816,6 +1825,23 @@ export const dbOps = {
         : null,
       weekly_pace_cost: (weekCostRow.cost / daysElapsed) * 7,
     }
+  },
+
+  /**
+   * Deletes events and turns older than `cutoff`. Session rows keep their totals.
+   * The file only shrinks with VACUUM, which rewrites it whole, so that runs
+   * when at least a fifth of it is free.
+   */
+  purgeDetailBefore(cutoff: number): { events: number; turns: number } {
+    const events = Number(stmts.purgeEvents.run(cutoff).changes)
+    const turns  = Number(stmts.purgeTurns.run(cutoff).changes)
+    const { page_count }     = db.prepare('PRAGMA page_count').get()     as { page_count: number }
+    const { freelist_count } = db.prepare('PRAGMA freelist_count').get() as { freelist_count: number }
+    if (freelist_count >= page_count / 5) {
+      db.exec('VACUUM')
+      db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()
+    }
+    return { events, turns }
   },
 
   upsertOrchRun(row: Omit<OrchRunRow, 'id'>): void {

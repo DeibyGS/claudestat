@@ -25,7 +25,8 @@ export interface ModelPricing {
  * the newest known price of its family. Dated/suffixed IDs ('…-20251101',
  * '…[1m]') resolve by the longest key they contain, so order does not matter
  * for those.
- * cacheCreate is the 5-minute TTL write rate. Cache reads are 0.025x input on
+ * cacheCreate is the 5-minute TTL write rate; 1-hour writes are derived from the
+ * input rate (see inputCostFromPricing). Cache reads are 0.025x input on
  * Fable/Mythos 5.1+, 0.05x on Opus/Sonnet 5.5+ and 0.1x elsewhere.
  */
 export const PRICING: Record<string, ModelPricing> = {
@@ -167,7 +168,12 @@ export interface TokenUsage {
   output_tokens: number
   cache_read_input_tokens: number
   cache_creation_input_tokens: number
+  /** TTL split of cache_creation_input_tokens; absent on sources that do not report it. */
+  cache_creation?: { ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number } | null
 }
+
+/** A 1-hour cache write costs 2x the base input rate (a 5-minute one, 1.25x). */
+const CACHE_WRITE_1H_MULTIPLIER = 2
 
 /** Rates for one request under a resolved PRICING key (long-context tier aware). */
 function pricingForKey(key: string, usage: Partial<TokenUsage>): ModelPricing {
@@ -189,14 +195,21 @@ export function pricingForUsage(model: string, usage: Partial<TokenUsage>): Mode
   return key ? pricingForKey(key, usage) : UNPRICED
 }
 
+/** USD for the input side of a usage record: fresh input, cache reads and cache writes. */
+export function inputCostFromPricing(price: ModelPricing, usage: Partial<TokenUsage>): number {
+  const writes   = usage.cache_creation_input_tokens ?? 0
+  const writes1h = Math.min(writes, usage.cache_creation?.ephemeral_1h_input_tokens ?? 0)
+  return (
+    (usage.input_tokens            ?? 0) * price.input +
+    (usage.cache_read_input_tokens ?? 0) * price.cacheRead +
+    (writes - writes1h)                  * price.cacheCreate +
+    writes1h                             * price.input * CACHE_WRITE_1H_MULTIPLIER
+  ) / 1_000_000
+}
+
 /** USD for a usage record at the given per-MTok rates. */
 export function costFromPricing(price: ModelPricing, usage: Partial<TokenUsage>): number {
-  return (
-    (usage.input_tokens                ?? 0) * price.input +
-    (usage.output_tokens               ?? 0) * price.output +
-    (usage.cache_read_input_tokens     ?? 0) * price.cacheRead +
-    (usage.cache_creation_input_tokens ?? 0) * price.cacheCreate
-  ) / 1_000_000
+  return inputCostFromPricing(price, usage) + (usage.output_tokens ?? 0) * price.output / 1_000_000
 }
 
 /** Cost of a usage record plus whether the model had a known price. */

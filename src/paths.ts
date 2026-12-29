@@ -30,6 +30,15 @@ export function isBinary(): boolean {
 }
 
 /**
+ * Command that runs this same CLI again. npm installs need the interpreter plus
+ * the script; a compiled binary is its own executable (argv[1] is a virtual path).
+ */
+export function selfCommand(...cliArgs: string[]): { command: string; args: string[] } {
+  const interpreted = /^(node|bun)(\.exe)?$/i.test(path.basename(process.execPath))
+  return { command: process.execPath, args: interpreted ? [process.argv[1], ...cliArgs] : cliArgs }
+}
+
+/**
  * Retorna el directorio base del binario o del proyecto.
  * En binario: directorio donde está el ejecutable.
  * En npm: root del proyecto (unimos dist/..).

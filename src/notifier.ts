@@ -1,6 +1,7 @@
-import { execSync } from 'child_process'
+import { execFileSync } from 'child_process'
 import os from 'os'
 
+/** No shell on any platform: titles and bodies carry "$12.50", quotes and project names. */
 export function sendDesktopNotification(title: string, body: string): void {
   try {
     const platform = os.platform()
@@ -8,10 +9,10 @@ export function sendDesktopNotification(title: string, body: string): void {
     if (platform === 'darwin') {
       const t = title.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
       const b = body.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-      execSync(`osascript -e 'display notification "${b}" with title "${t}"'`, { stdio: 'ignore', timeout: 5000 })
+      execFileSync('osascript', ['-e', `display notification "${b}" with title "${t}"`], { stdio: 'ignore', timeout: 5000 })
 
     } else if (platform === 'linux') {
-      execSync(`notify-send "${title}" "${body}"`, { stdio: 'ignore', timeout: 5000 })
+      execFileSync('notify-send', ['--', title, body], { stdio: 'ignore', timeout: 5000 })
 
     } else if (platform === 'win32') {
       // UTF-16LE base64-encoded PowerShell to handle any special characters safely
@@ -27,7 +28,7 @@ export function sendDesktopNotification(title: string, body: string): void {
         `Start-Sleep -Milliseconds 200`,
       ].join('; ')
       const encoded = Buffer.from(script, 'utf16le').toString('base64')
-      execSync(`powershell -NoProfile -NonInteractive -EncodedCommand ${encoded}`, { stdio: 'ignore', timeout: 8000 })
+      execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { stdio: 'ignore', timeout: 8000 })
     }
   } catch {
     // notification unavailable — silent fallback

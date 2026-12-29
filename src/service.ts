@@ -2,6 +2,7 @@ import { execSync } from 'child_process'
 import fs   from 'fs'
 import os   from 'os'
 import path from 'path'
+import { selfCommand } from './paths'
 
 const _PATH_SEP = path.delimiter
 const TASK_NAME = 'ClaudeStatDaemon'
@@ -23,21 +24,12 @@ const PLIST_PATH  = path.join(
 const SYSTEMD_DIR  = path.join(os.homedir(), '.config', 'systemd', 'user')
 const SYSTEMD_PATH = path.join(SYSTEMD_DIR, 'claudestat.service')
 
-function isBinary(): boolean {
-  return process.argv[1]?.includes('claudestat') && !process.argv[1]?.includes('node_modules')
-    && !process.argv[1]?.includes('dist/index.js')
+function xml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
-function serviceCommand(): string {
-  if (isBinary()) return `"${process.argv[1]}"`
-  return `"${process.execPath}" "${process.argv[1]}"`
-}
-
-function escapeSchtasksCmd(cmd: string): string {
-  return cmd.replace(/"/g, '\\"')
-}
-
-function makePlist(): string {
+export function makePlist({ command, args } = selfCommand('start')): string {
+  const dataDir = process.env.CLAUDESTAT_DATA_DIR
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -46,16 +38,19 @@ function makePlist(): string {
   <string>${PLIST_LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${serviceCommand()}</string>
-    <string>start</string>
+${[command, ...args].map(a => `    <string>${xml(a)}</string>`).join('\n')}
   </array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>CLAUDESTAT_DAEMON</key>
     <string>1</string>
     <key>PATH</key>
-    <string>${buildEnvPath()}</string>
+    <string>${xml(buildEnvPath())}</string>${dataDir ? `
+    <key>CLAUDESTAT_DATA_DIR</key>
+    <string>${xml(dataDir)}</string>` : ''}
   </dict>
+  <key>RunAtLoad</key>
+  <true/>
   <key>StandardOutPath</key>
   <string>/tmp/claudestat-daemon.log</string>
   <key>StandardErrorPath</key>
@@ -64,57 +59,68 @@ function makePlist(): string {
 </plist>`
 }
 
-function makeUnit(): string {
+export function makeUnit({ command, args } = selfCommand('start')): string {
+  const dataDir = process.env.CLAUDESTAT_DATA_DIR
   return `[Unit]
 Description=ClaudeStat daemon — real-time Claude Code monitor
 After=default.target
 
 [Service]
 Type=simple
-ExecStart=${serviceCommand()} start
+ExecStart=${[command, ...args].map(a => `"${a}"`).join(' ')}
 Restart=on-failure
 RestartSec=5
 Environment=CLAUDESTAT_DAEMON=1
-Environment=PATH=${buildEnvPath()}
+Environment="PATH=${buildEnvPath()}"${dataDir ? `\nEnvironment="CLAUDESTAT_DATA_DIR=${dataDir}"` : ''}
 
 [Install]
 WantedBy=default.target`
 }
 
-export function installService(): void {
+/**
+ * Registers the daemon to start at login. Returns true when this also started it
+ * now; on false the caller has to start it.
+ */
+export function installService(): boolean {
+  try {
+    return registerService()
+  } catch (e: any) {
+    console.error('   Could not register the login service — the daemon will not start by itself after a reboot.')
+    console.error(`   ${e.stderr?.toString().trim() || e.message}`)
+    return false
+  }
+}
+
+function registerService(): boolean {
   if (process.platform === 'darwin') {
     fs.mkdirSync(path.dirname(PLIST_PATH), { recursive: true })
     try { execSync(`launchctl unload "${PLIST_PATH}" 2>/dev/null`, { stdio: 'ignore' }) } catch {}
     fs.writeFileSync(PLIST_PATH, makePlist())
-    execSync(`launchctl load "${PLIST_PATH}"`)
+    execSync(`launchctl load "${PLIST_PATH}"`, { stdio: 'pipe' })
     console.log(`   service  → ${PLIST_PATH}`)
-    console.log(`   node     → ${process.execPath}`)
+    return true
   } else if (process.platform === 'linux') {
     const hasSystemd = (() => {
       try { execSync('which systemctl', { stdio: 'pipe' }); return true } catch { return false }
     })()
     if (!hasSystemd) {
       console.log('   systemd not found — run `claudestat start` manually to start the daemon')
-      return
+      return false
     }
     fs.mkdirSync(SYSTEMD_DIR, { recursive: true })
     fs.writeFileSync(SYSTEMD_PATH, makeUnit())
-    execSync('systemctl --user daemon-reload')
-    execSync('systemctl --user enable --now claudestat')
+    execSync('systemctl --user daemon-reload', { stdio: 'pipe' })
+    execSync('systemctl --user enable claudestat', { stdio: 'pipe' })
+    execSync('systemctl --user restart claudestat', { stdio: 'pipe' })
     console.log(`   service  → ${SYSTEMD_PATH}`)
-    console.log(`   node     → ${process.execPath}`)
+    return true
   } else if (process.platform === 'win32') {
-    const cmd = `${serviceCommand()} start`
-    try {
-      execSync(`schtasks /create /tn "${TASK_NAME}" /tr "${escapeSchtasksCmd(cmd)}" /sc onlogon /delayed:0002:00 /f`, { stdio: 'pipe' })
-    } catch (e: any) {
-      console.error('   Failed to create scheduled task. Try running as Administrator.')
-      console.error(`   ${e.stderr?.toString().trim() ?? e.message}`)
-      return
-    }
+    const { command, args } = selfCommand('start')
+    const cmd = [command, ...args].map(a => `"${a}"`).join(' ')
+    execSync(`schtasks /create /tn "${TASK_NAME}" /tr "${cmd.replace(/"/g, '\\"')}" /sc onlogon /delay 0000:30 /f`, { stdio: 'pipe' })
     console.log(`   service  → Scheduled Task "${TASK_NAME}" (starts at logon)`)
-    console.log(`   node     → ${process.execPath}`)
   }
+  return false
 }
 
 export function uninstallService(): void {

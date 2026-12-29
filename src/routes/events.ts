@@ -8,6 +8,7 @@ import { analyzeSession, analyzeSemanticLoops, predictSaturation } from '../inte
 import { summarizeSession }                    from '../summarizer'
 import { deriveSessionState, STATE_META, setOcLiveState } from '../session-state'
 import { computeQuota, invalidateQuotaCache }  from '../quota-tracker'
+import { evaluateKillSwitch }                  from '../kill-switch'
 import { CONTEXT_THRESHOLDS }                  from '../pricing'
 import { readConfig, getWarnLevel }            from '../config'
 import { isRateLimited }                       from '../middleware/rate-limiter'
@@ -176,10 +177,9 @@ eventsRouter.post('/event', (req: Request, res: Response) => {
       ? dbOps.pairPostByExternalId(toolUseId, response, ts)
       : dbOps.pairPostWithPre(session_id, tool_name, response, ts)
     // Truncar tool_response a 4000 chars para no saturar SSE con archivos grandes
-    const rawResp  = typeof tool_response === 'string' ? tool_response : JSON.stringify(tool_response ?? '')
-    const tool_output = rawResp.length > 4000
-      ? rawResp.slice(0, 4000) + `\n…[truncated: ${rawResp.length} chars]`
-      : rawResp
+    const tool_output = response.length > 4000
+      ? response.slice(0, 4000) + `\n…[truncated: ${response.length} chars]`
+      : response
     broadcast({ type: 'event', payload: { type: 'Done', session_id, tool_name, tool_input: tool_input != null ? JSON.stringify(tool_input) : undefined, tool_output, ts, pairedId, skill_parent: skillParent, tool_use_id: toolUseId } })
 
     // Activar skill parent para los eventos siguientes si este fue un Skill Done
@@ -274,7 +274,7 @@ eventsRouter.post('/event', (req: Request, res: Response) => {
               cyclePct:   data.cyclePct,
               cycleLimit: data.cycleLimit,
               resetMs:    data.cycleResetMs,
-              blocked:    cfg.killSwitchEnabled && data.cyclePct >= cfg.killSwitchThreshold,
+              blocked:    evaluateKillSwitch(cfg, data).blocked,
             }
           })
         } else if (!level) {
@@ -413,7 +413,7 @@ export const onCostUpdate: CostUpdateCallback = (sessionId, cost, source) => {
             const asCTX = getAlertState()
             asCTX.contextThresholdsFired[sessionId] = Array.from(fired)
             persistAlertState()
-            sendDesktopNotification(
+            if (loopCfg.alertsEnabled) sendDesktopNotification(
               `claudestat — Context at ${th}%`,
               `${cost.context_used.toLocaleString()} / ${cost.context_window.toLocaleString()} tokens (${pct}%) — session ${sessionId.slice(0, 8)}`
             )

@@ -113,7 +113,7 @@ claudestat config --plan max5
 |--------|-------------|
 | `--kill-switch <bool>` | Enable/disable kill switch: `true` or `false` |
 | `--threshold <number>` | Quota percentage to trigger kill switch (default: 95) |
-| `--plan <plan>` | Force plan: `pro`, `max5`, `max20`, `auto` |
+| `--plan <plan>` | Force plan: `free`, `pro`, `max5`, `max20`, `team`, `enterprise`, `auto` |
 | `--alerts <bool>` | Enable/disable rate limit alerts |
 | `--session-limit <usd>` | Alert when session exceeds this cost (0 = disabled) |
 | `--kill-switch-force <bool>` | Hard-block on kill switch instead of warning |

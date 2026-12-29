@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Settings2, X, Save, TriangleAlert, CheckCircle2, Loader2, CalendarClock } from 'lucide-react'
+import type { ClaudePlan } from '../types'
 
 type ReportFrequency = 'weekly' | 'biweekly' | 'monthly'
 
@@ -7,7 +8,7 @@ interface Config {
   killSwitchEnabled:   boolean
   killSwitchThreshold: number
   warnThresholds:      number[]
-  plan:                'pro' | 'max5' | 'max20' | null
+  plan:                ClaudePlan | null
   reportsEnabled:      boolean
   reportFrequency:     ReportFrequency
   reportDay:           number
@@ -34,9 +35,12 @@ const FREQ_OPTIONS: { value: ReportFrequency; label: string }[] = [
 
 const PLAN_OPTIONS: { value: string; label: string }[] = [
   { value: 'auto',  label: 'Auto-detect' },
+  { value: 'free',  label: 'Free' },
   { value: 'pro',   label: 'Pro' },
   { value: 'max5',  label: 'Max 5×' },
   { value: 'max20', label: 'Max 20×' },
+  { value: 'team',  label: 'Team' },
+  { value: 'enterprise', label: 'Enterprise' },
 ]
 
 function isValidPct(v: number) { return Number.isFinite(v) && v >= 1 && v <= 100 }

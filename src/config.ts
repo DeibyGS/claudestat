@@ -92,7 +92,7 @@ export function writeConfig(cfg: ClaudestatConfig): void {
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2) + '\n')
 }
 
-const VALID_PLANS = new Set(['free', 'pro', 'max5', 'max20', 'team', 'enterprise', null])
+export const VALID_PLANS = new Set<string | null>(['free', 'pro', 'max5', 'max20', 'team', 'enterprise', null])
 
 /**
  * Valida y sanitiza los campos de una config recibida por la API.

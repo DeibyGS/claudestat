@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`claudestat config` ignored `--loop-threshold`, `--loop-window`, `--alias`, `--remove-alias` and `--webhook`** unless `--log-level` was passed too
+- **`claudestat config --plan` rejected `free`, `team` and `enterprise`** — it now accepts every plan the config file does, and the dashboard settings list them too
+- **`claudestat config --webhook` accepted values that are not URLs** — it now requires `http://` or `https://`, or `off`
+
 ## [1.25.2] - 2026-12-29
 
 ### Fixed

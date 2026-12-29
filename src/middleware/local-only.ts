@@ -16,12 +16,14 @@ function isLoopbackUrl(url: string): boolean {
 export function localOnly(req: Request, res: Response, next: NextFunction): void {
   const { host, origin } = req.headers
   const site = req.headers['sec-fetch-site']
-  const isNavigation = req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate'
+  // 'document' is the address bar; an iframe navigates too, but its dest is 'iframe'
+  const isNavigation = req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document'
 
   const allowed = !!host && isLoopbackUrl(`http://${host}`)
     && (origin === undefined || isLoopbackUrl(origin))
     && (site !== 'cross-site' || isNavigation)
 
   if (!allowed) { res.status(403).json({ error: 'Forbidden: local requests only' }); return }
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN')
   next()
 }

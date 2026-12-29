@@ -25,6 +25,18 @@ describe('Claude Code hooks', () => {
     assert.equal(settings.hooks.PreToolUse[0].hooks[0].command, hookCommand('PreToolUse'))
   })
 
+  test('recognises hooks installed under another data dir', () => {
+    const settings: any = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node "/tmp/claudestat-demo/hooks/event.js" Stop' }] }] } }
+    assert.equal(removeHooks(settings), 1)
+  })
+
+  test('other commands on the same file are not ours', () => {
+    for (const command of ['eslint /x/claudestat/hooks/event.js', 'node /x/claudestat/hooks/event.js.bak Stop', 'node /x/claudestat/hooks/event.js --check']) {
+      const settings: any = { hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } }
+      assert.equal(removeHooks(settings), 0, command)
+    }
+  })
+
   test('uninstall keeps hooks of other tools, also in a shared entry or under a claudestat path', () => {
     const foreign = { type: 'command', command: 'bash /repos/claudestat/scripts/lint.sh' }
     const settings: any = { hooks: { Stop: [{ hooks: [foreign, { type: 'command', command: hookCommand('Stop') }] }] } }

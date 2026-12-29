@@ -2,7 +2,7 @@ import { execSync } from 'child_process'
 import fs   from 'fs'
 import os   from 'os'
 import path from 'path'
-import { selfCommand } from './paths'
+import { EXIT_PORT_IN_USE, selfCommand } from './paths'
 
 const _PATH_SEP = path.delimiter
 const TASK_NAME = 'ClaudeStatDaemon'
@@ -69,6 +69,7 @@ After=default.target
 Type=simple
 ExecStart=${[command, ...args].map(a => `"${a}"`).join(' ')}
 Restart=on-failure
+RestartPreventExitStatus=${EXIT_PORT_IN_USE}
 RestartSec=5
 Environment=CLAUDESTAT_DAEMON=1
 Environment="PATH=${buildEnvPath()}"${dataDir ? `\nEnvironment="CLAUDESTAT_DATA_DIR=${dataDir}"` : ''}
@@ -121,6 +122,14 @@ function registerService(): boolean {
     console.log(`   service  → Scheduled Task "${TASK_NAME}" (starts at logon)`)
   }
   return false
+}
+
+/** Stops the service until the next login, before starting a daemon outside it. */
+export function stopService(): void {
+  try {
+    if (process.platform === 'darwin') execSync(`launchctl unload "${PLIST_PATH}"`, { stdio: 'ignore' })
+    if (process.platform === 'linux')  execSync('systemctl --user stop claudestat', { stdio: 'ignore' })
+  } catch {}
 }
 
 export function uninstallService(): void {

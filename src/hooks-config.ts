@@ -22,11 +22,15 @@ export function hookCommand(eventType: string): string {
   return `node "${getHookScript()}" ${eventType}`
 }
 
-/** Matches our script, not any path containing "claudestat" (e.g. a repo of that name). */
+/**
+ * True for `node "<data dir>/hooks/event.js" <EventType>`, under any data dir named
+ * after claudestat. Another command on that file (a linter, a copy) is not ours.
+ */
 export function isClaudestatHook(hook: any): boolean {
   if (typeof hook?.command !== 'string') return false
-  return hook.command.includes(getHookScript())
-    || /[\\/]\.?claudestat[\\/]+hooks[\\/]+event\.js/.test(hook.command)
+  const [, script, eventType] = hook.command.match(/^(?:"[^"]*[\\/]node(?:\.exe)?"|\S*node(?:\.exe)?)\s+"?([^"]+?)"?\s+(\w+)\s*$/) ?? []
+  return HOOK_TYPES.includes(eventType as any)
+    && (script === getHookScript() || /claudestat[^\\/]*[\\/]+hooks[\\/]+event\.js$/.test(script))
 }
 
 export function hasClaudestatHook(entry: any): boolean {

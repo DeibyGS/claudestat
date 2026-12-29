@@ -38,7 +38,8 @@ async function send(payload) {
   } catch {}
 }
 
-function readPause() {
+function readPause(config) {
+  if (!config.killSwitchEnabled) return null
   try {
     const signal = JSON.parse(fs.readFileSync(path.join(dataDir, 'pause.signal'), 'utf8'))
     return Date.now() < signal.expiresAt ? signal : null
@@ -47,15 +48,16 @@ function readPause() {
   }
 }
 
-function forceBlockEnabled() {
+function readConfig() {
   try {
-    return JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8')).killSwitchForce === true
+    return JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8'))
   } catch {
-    return false
+    return {}
   }
 }
 
 let rawData = ''
+process.stdin.setEncoding('utf8')  // a chunk can end in the middle of a character
 process.stdin.on('data', chunk => { rawData += chunk })
 process.stdin.on('end', async () => {
   let hookData = {}
@@ -64,11 +66,12 @@ process.stdin.on('end', async () => {
   await send({ type: eventType, ts: Date.now(), ...hookData })
   if (eventType !== 'PreToolUse') process.exit(0)
 
-  const pause = readPause()
+  const config = readConfig()
+  const pause  = readPause(config)
   if (!pause) process.exit(0)
 
   process.stderr.write(`\n⚠️  claudestat — quota warning\n   ${pause.message}\n`)
-  if (forceBlockEnabled() && !pause.estimated) {
+  if (config.killSwitchForce === true && !pause.estimated) {
     process.stderr.write('   Blocked (killSwitchForce is enabled). Run: claudestat resume\n\n')
     process.exit(2)
   }

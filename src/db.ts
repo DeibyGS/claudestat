@@ -399,6 +399,7 @@ export interface CostUpdate {
   ocState?: 'working' | 'idle'       // OpenCode: from session_v2.time_busy/time_idle
   cwd?: string                       // CC: latest `cwd` seen in the JSONL
   gitBranch?: string                 // CC: latest `gitBranch` in the JSONL · OC: `git` on the session directory
+  toolResults?: { id: string; ts: number }[]   // CC: tool_result blocks new since the previous poll
   toolUses?: JsonlToolUse[]          // CC: tool_use blocks new since the previous poll
 }
 
@@ -507,6 +508,12 @@ const stmts = {
   fillEventContext: db.prepare(`
     UPDATE events SET skill_parent = COALESCE(skill_parent, @skill_parent), cwd = COALESCE(cwd, @cwd)
     WHERE external_id = @external_id
+  `),
+
+  closeOpenPre: db.prepare(`
+    UPDATE events SET type = 'Done', duration_ms = MAX(0, @ts - ts)
+    WHERE external_id = @id AND type = 'PreToolUse'
+    RETURNING session_id, tool_name, tool_input
   `),
 
   pairPostByExternalId: db.prepare(`
@@ -1137,6 +1144,17 @@ export const dbOps = {
       throw err
     }
     return inserted
+  },
+
+  /**
+   * Closes calls whose result is in the JSONL. Claude Code sends no PostToolUse
+   * when a call fails, is denied or is cancelled. A late Post still adds its response.
+   */
+  closeFinishedCalls(results: { id: string; ts: number }[]) {
+    return results.flatMap(r => {
+      const row = stmts.closeOpenPre.get({ id: r.id, ts: r.ts }) as { session_id: string; tool_name: string; tool_input: string } | undefined
+      return row ? [{ ...row, ...r }] : []
+    })
   },
 
   /** Pairs a PostToolUse onto the row with its tool_use id (hook Pre or JSONL). */

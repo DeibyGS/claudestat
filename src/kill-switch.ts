@@ -19,7 +19,7 @@ export interface PauseSignal {
 }
 
 type KillSwitchConfig = Pick<ClaudestatConfig, 'killSwitchEnabled' | 'killSwitchThreshold'>
-type KillSwitchQuota  = Pick<QuotaData, 'cyclePct' | 'cycleRealPct' | 'cycleResetAt'>
+type KillSwitchQuota  = Pick<QuotaData, 'cyclePct' | 'cycleReal' | 'cycleResetAt'>
 
 const FALLBACK_TTL_MS = 5 * 60_000
 
@@ -27,8 +27,17 @@ function resumeFile(): string {
   return path.join(getClaudestatDir(), 'pause.resumed')
 }
 
-function readResumedUntil(): number {
-  try { return Number(fs.readFileSync(resumeFile(), 'utf8')) || 0 } catch { return 0 }
+/**
+ * `claudestat resume` covers the cycle running at that moment. The API tells when
+ * that cycle started; without it, the reset known at the time has to do.
+ */
+function isResumed(quota: KillSwitchQuota, now: number): boolean {
+  try {
+    const { at, until } = JSON.parse(fs.readFileSync(resumeFile(), 'utf8')) as { at: number; until: number }
+    return quota.cycleReal ? at >= quota.cycleReal.resetAt - CYCLE_MS : now < until
+  } catch {
+    return false
+  }
 }
 
 export function readPauseSignal(): PauseSignal | null {
@@ -52,21 +61,23 @@ function formatMs(ms: number): string {
   return min >= 60 ? `${Math.floor(min / 60)}h ${min % 60}m` : `${min}m`
 }
 
-export interface KillSwitchState { blocked: boolean; estimated: boolean; reason?: string }
+export interface KillSwitchState { blocked: boolean; estimated: boolean; reason?: string; resetAt: number }
 
 /** `reason` is set whenever the threshold is reached, also when that only warns. */
 export function evaluateKillSwitch(cfg: KillSwitchConfig, quota: KillSwitchQuota, now = Date.now()): KillSwitchState {
-  const off = { blocked: false, estimated: false }
-  if (!cfg.killSwitchEnabled || now < readResumedUntil()) return off
+  const off = { blocked: false, estimated: false, resetAt: quota.cycleResetAt }
+  if (!cfg.killSwitchEnabled || isResumed(quota, now)) return off
 
-  const real    = quota.cycleRealPct ?? 0
-  const blocked = real >= cfg.killSwitchThreshold
+  const real    = quota.cycleReal
+  const blocked = real !== null && real.pct >= cfg.killSwitchThreshold
   if (!blocked && quota.cyclePct < cfg.killSwitchThreshold) return off
 
-  const pct = blocked ? `${real}%` : `${quota.cyclePct}% (estimated)`
+  // Without a recent API answer cycleResetAt is a guess; the real block keeps its own
+  const resetAt = blocked ? real.resetAt : quota.cycleResetAt
+  const pct = blocked ? `${real.pct}%` : `${quota.cyclePct}% (estimated)`
   return {
-    blocked, estimated: !blocked,
-    reason: `Quota at ${pct} — kill switch threshold is ${cfg.killSwitchThreshold}%. Resets in ${formatMs(quota.cycleResetAt - now)}.`,
+    blocked, estimated: !blocked, resetAt,
+    reason: `Quota at ${pct} — kill switch threshold is ${cfg.killSwitchThreshold}%. Resets in ${formatMs(resetAt - now)}.`,
   }
 }
 
@@ -77,7 +88,7 @@ export function updatePauseSignal(cfg: KillSwitchConfig, quota: KillSwitchQuota,
   writeSignal({
     message:   state.reason,
     estimated: state.estimated,
-    expiresAt: quota.cycleResetAt > now ? quota.cycleResetAt : now + FALLBACK_TTL_MS,
+    expiresAt: state.resetAt > now ? state.resetAt : now + FALLBACK_TTL_MS,
   })
   return state
 }
@@ -87,7 +98,7 @@ export function resumeFromPause(now = Date.now()): boolean {
   if (!fs.existsSync(getPauseSignalFile())) return false
   const signal = readPauseSignal()
   // Without this the daemon would write the signal again within a minute
-  fs.writeFileSync(resumeFile(), String(signal?.expiresAt ?? now + CYCLE_MS))
+  fs.writeFileSync(resumeFile(), JSON.stringify({ at: now, until: signal?.expiresAt ?? now + CYCLE_MS }))
   clearPauseSignal()
   return true
 }

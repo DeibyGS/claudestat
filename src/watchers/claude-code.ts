@@ -48,6 +48,25 @@ function toolUsesFrom(content: unknown, timestamp: unknown): JsonlToolUse[] {
   return out
 }
 
+function toolResultsFrom(content: unknown, timestamp: unknown): { id: string; ts: number }[] {
+  const ts = typeof timestamp === 'string' ? Date.parse(timestamp) : NaN
+  if (!Array.isArray(content) || Number.isNaN(ts)) return []
+  return content
+    .filter((b: any) => b?.type === 'tool_result' && typeof b.tool_use_id === 'string')
+    .map((b: any) => ({ id: b.tool_use_id, ts }))
+}
+
+/**
+ * Bytes that hold complete lines. Claude Code may be in the middle of writing the
+ * last one: it is left for the next poll, unless it already parses.
+ */
+function completeLength(buf: Buffer): number {
+  const end = buf.lastIndexOf(0x0a) + 1
+  const tail = buf.toString('utf8', end)
+  if (!tail.trim()) return buf.length
+  try { JSON.parse(tail); return buf.length } catch { return end }
+}
+
 export async function processJSONL(filePath: string): Promise<CostUpdate | null> {
   let fd: Awaited<ReturnType<typeof fs.open>> | undefined
   try {
@@ -64,12 +83,13 @@ export async function processJSONL(filePath: string): Promise<CostUpdate | null>
     const fromByte = state?.offset ?? 0
 
     // Nothing new — return cached totals without lastEntry to avoid duplicate SSE
-    if (currentSize === fromByte && state) return { ...state.totals, lastEntry: undefined, toolUses: undefined }
+    if (currentSize === fromByte && state) return { ...state.totals, lastEntry: undefined, toolUses: undefined, toolResults: undefined }
 
     // Read only the new bytes since last processed offset
     const buf = Buffer.alloc(currentSize - fromByte)
     await fd.read(buf, 0, buf.length, fromByte)
-    const newContent = buf.toString('utf8')
+    const consumed = completeLength(buf)
+    const newContent = buf.toString('utf8', 0, consumed)
 
     // Accumulate on top of previous totals (or start from zero on first read)
     const prevTotals = state?.totals
@@ -89,6 +109,7 @@ export async function processJSONL(filePath: string): Promise<CostUpdate | null>
       gitBranch:      prevTotals?.gitBranch,
     }
     const toolUses: JsonlToolUse[] = []
+    const toolResults: { id: string; ts: number }[] = []
 
     let lastInputUsd     = 0
     let lastOutputUsd    = 0
@@ -109,6 +130,7 @@ export async function processJSONL(filePath: string): Promise<CostUpdate | null>
         if (typeof obj.cwd === 'string' && obj.cwd) totals.cwd = obj.cwd
         // CC writes 'HEAD' outside a git repo (and on detached HEAD) — not a branch
         if (typeof obj.gitBranch === 'string' && obj.gitBranch && obj.gitBranch !== 'HEAD') totals.gitBranch = obj.gitBranch
+        if (obj.type === 'user') toolResults.push(...toolResultsFrom(obj.message?.content, obj.timestamp))
         if (obj.type !== 'assistant') continue
         const msg = obj.message
         // Collected before the duplicate-id skip: each tool_use of one API call
@@ -181,8 +203,8 @@ export async function processJSONL(filePath: string): Promise<CostUpdate | null>
     totals.costSource = costStateUsd !== undefined ? 'cost-state' : 'computed'
     totals.parentSessionId = parentSessionIdFromPath(filePath)
 
-    fileOffsets.set(filePath, { offset: currentSize, lastAccess: Date.now(), totals, seenIds, costStateUsd })
-    return { ...totals, toolUses }
+    fileOffsets.set(filePath, { offset: fromByte + consumed, lastAccess: Date.now(), totals, seenIds, costStateUsd })
+    return { ...totals, toolUses, toolResults }
   } catch {
     return null
   } finally {

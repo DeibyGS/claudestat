@@ -41,7 +41,7 @@ import { clearPauseSignal, updatePauseSignal }                                  
 import { refreshDeployedHookScript }                                  from './hooks-config'
 import { stopRateLimiter }                                            from './middleware/rate-limiter'
 import { summarizeSession }                                         from './summarizer'
-import { getPidFile, getClaudestatDir, getDashboardDir, portCheckCmd, writePortFile, getOpencodeDir, isWindows }            from './paths'
+import { getPidFile, getClaudestatDir, getDashboardDir, portCheckCmd, writePortFile, EXIT_PORT_IN_USE, getOpencodeDir, isWindows }            from './paths'
 import { logger } from './logger'
 import { getAlertState, persistAlertState } from './alert-persist'
 
@@ -566,7 +566,7 @@ export function startDaemon() {
       console.error(`\n❌ Error: Port ${PORT} is already in use.`)
       console.error(`   Is claudestat already running? Check with: ${portCheckCmd(PORT)}`)
       console.error(`   If so, you don't need to start it again.\n`)
-      process.exit(1)
+      process.exit(EXIT_PORT_IN_USE)
     }
     throw err
   })

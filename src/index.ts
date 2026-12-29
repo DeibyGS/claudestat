@@ -12,13 +12,14 @@ process.on('warning', (w) => {
   process.stderr.write(`${w.name}: ${w.message}\n`)
 })
 
+import net from 'net'
 import { Command }              from 'commander'
 import fs                       from 'fs'
 import path                     from 'path'
 import { execSync, spawn }      from 'child_process'
 import { startWatch }                   from './watch'
 import { runInstall, runWizard, uninstallHooks } from './install'
-import { installService, uninstallService } from './service'
+import { installService, stopService, uninstallService } from './service'
 import { runExport } from './export'
 import { runShare } from './share'
 import { readConfig, VALID_PLANS, validateConfig, writeConfig } from './config'
@@ -27,7 +28,7 @@ import { runDoctor }                    from './doctor'
 import { runRoast }                  from './roast'
 import { computeProjection, formatProjection } from './cost-projector'
 import { getWeeklyInsightData, renderWeeklyInsight, getUsageInsights, renderInsights, getPrevWeekInsightData } from './insights'
-import { getPidFile, isWindows, getClaudestatDir, getDaemonLogFile, selfCommand } from './paths'
+import { getPidFile, getWatchdogPidFile, isWindows, getClaudestatDir, getDaemonLogFile, selfCommand } from './paths'
 import { resumeFromPause } from './kill-switch'
 import { refreshFromApi } from './quota-tracker'
 import { dbOps } from './db'
@@ -134,7 +135,56 @@ function removePidFile() {
   try { fs.unlinkSync(PID_FILE) } catch {}
 }
 
+/** Resolves true once nothing listens on the port. */
+async function waitForPortFree(port: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const free = await new Promise<boolean>(resolve => {
+      // Connecting, not binding: macOS allows 127.0.0.1 next to a listener on all interfaces
+      const probe = net.connect(port, '127.0.0.1')
+      probe.setTimeout(1_000, () => { probe.destroy(); resolve(false) })
+      probe.once('connect', () => { probe.destroy(); resolve(false) })
+      probe.once('error', () => resolve(true))
+    })
+    if (free) return true
+    await new Promise(r => setTimeout(r, 200))
+  }
+  return false
+}
+
+/** A PID file left by a crash may name a process that is not ours any more. */
+function isDaemonPid(pid: number): boolean {
+  try {
+    if (isWindows) return execSync(`tasklist /FI "PID eq ${pid}" /NH`, { stdio: 'pipe' }).toString().includes('node.exe')
+    return /claudestat|dist\/index\.js/.test(execSync(`ps -p ${pid} -o command=`, { stdio: 'pipe' }).toString())
+  } catch {
+    return false
+  }
+}
+
+/** True when the PID file of this data dir names a live daemon. */
+function ownDaemonRunning(): boolean {
+  try { return isDaemonPid(parseInt(fs.readFileSync(PID_FILE, 'utf8').trim(), 10)) } catch { return false }
+}
+
+/** Returns true when a watchdog was running. On Unix it takes its daemon down with it. */
+function stopWatchdog(): boolean {
+  try {
+    const pid = parseInt(fs.readFileSync(getWatchdogPidFile(), 'utf8').trim(), 10)
+    if (!isDaemonPid(pid)) return false
+    process.kill(pid, 'SIGTERM')
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function stopDaemon(): Promise<void> {
+  if (stopWatchdog() && !isWindows && await waitForPortFree(PORT, 5_000)) {
+    removePidFile()
+    console.log('✅ claudestat daemon and watchdog stopped')
+    return
+  }
   try {
     const res = await fetch(`http://localhost:${PORT}/shutdown`, {
       method: 'POST',
@@ -149,6 +199,7 @@ async function stopDaemon(): Promise<void> {
 
   try {
     const pid = parseInt(fs.readFileSync(PID_FILE, 'utf8').trim(), 10)
+    if (!isDaemonPid(pid)) throw Object.assign(new Error('stale PID file'), { code: 'ESRCH' })
     if (process.platform === 'win32') {
       process.kill(pid)
     } else {
@@ -366,10 +417,17 @@ program
     if (!await runWizard()) process.exit(0)
 
     // 2. Start the daemon, replacing one that may run an older version or port
-    if (await waitForHealth(PORT, 500)) await stopDaemon().catch(() => {})
     const { port } = readConfig()
+    // PORT is the port before --port. With no daemon of this data dir, whatever answers
+    // there belongs to another installation.
+    if (port === PORT || ownDaemonRunning()) await stopDaemon().catch(() => {})
+    if (!await waitForPortFree(port, 15_000)) {
+      console.error(`❌ Port ${port} is still in use. Stop that process, or run: claudestat setup --port <number>\n`)
+      process.exit(1)
+    }
     let healthy = opts.service && installService() && await waitForHealth(port, 15_000)
     if (!healthy) {
+      if (opts.service) stopService()
       spawnDaemon(port)
       healthy = await waitForHealth(port, 15_000)
     }
@@ -443,6 +501,7 @@ program
           weeklyLimitOpus:   q.weeklyLimitOpus,
           weeklyPctAll:      q.weeklyPctAll,
           weeklyResetAt:     q.weeklyResetAt,
+          pctSource:         q.pctSource,
           burnRateTokensPerMin: q.burnRateTokensPerMin,
         }))
         process.exit(0)
@@ -465,15 +524,16 @@ program
             return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`
           })()
 
+      const estimated = q.pctSource === 'estimated' ? ' · estimated, usage API not available' : ''
       const weekReset = new Date(q.weeklyResetAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 
       const lines: string[] = []
       lines.push(`\n${B}📊 claudestat${R}  ${D}${q.detectedPlan.toUpperCase()} plan${R}`)
       lines.push('━'.repeat(42))
       lines.push('')
-      lines.push(`  5h      ${pctBar(q.cyclePct)}  ${B}${q.cyclePct}%${R}   ${D}resets ${resetTime}${R}`)
+      lines.push(`  5h      ${pctBar(q.cyclePct)}  ${B}${q.cyclePct}%${R}   ${D}resets ${resetTime}${estimated}${R}`)
       lines.push('')
-      lines.push(`  Week    ${pctBar(q.weeklyPctAll)}  ${B}${q.weeklyPctAll}%${R}   ${D}resets ${weekReset}${R}`)
+      lines.push(`  Week    ${pctBar(q.weeklyPctAll)}  ${B}${q.weeklyPctAll}%${R}   ${D}resets ${weekReset}${estimated}${R}`)
 
       if (q.weeklyLimitOpus > 0) {
         lines.push('')
@@ -676,9 +736,8 @@ program
   .command('restart')
   .description('Restart the claudestat daemon')
   .action(async () => {
-    setTimeout(() => process.exit(0), 5000).unref()
     await stopDaemon().catch(() => { console.log('  Daemon was not running, starting fresh…') })
-    await new Promise(r => setTimeout(r, 500))
+    await waitForPortFree(PORT, 10_000)
     spawnDaemon()
     process.exit(0)
   })

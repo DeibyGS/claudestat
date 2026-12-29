@@ -10,7 +10,7 @@ import { deriveSessionState, STATE_META, setOcLiveState } from '../session-state
 import { computeQuota, invalidateQuotaCache }  from '../quota-tracker'
 import { evaluateKillSwitch }                  from '../kill-switch'
 import { CONTEXT_THRESHOLDS }                  from '../pricing'
-import { readConfig, getWarnLevel }            from '../config'
+import { readConfig, getWarnLevel, retentionCutoff } from '../config'
 import { isRateLimited }                       from '../middleware/rate-limiter'
 import { broadcast, sessionLastEvent }         from './stream'
 import { sendDesktopNotification }             from '../notifier'
@@ -363,14 +363,20 @@ export const onCostUpdate: CostUpdateCallback = (sessionId, cost, source) => {
     }
   }
 
+  for (const c of dbOps.closeFinishedCalls(cost.toolResults ?? [])) {
+    broadcast({ type: 'event', payload: { type: 'Done', session_id: c.session_id, tool_name: c.tool_name, tool_input: c.tool_input, ts: c.ts, source, tool_use_id: c.id } })
+  }
+
   const events  = dbOps.getSessionEvents(sessionId)
   const loopCfg = readConfig()
   const report  = analyzeSession(events, cost.cost_usd, loopCfg.loopThreshold, loopCfg.loopWindowSecs * 1000, loopCfg.errorRunThreshold)
 
   dbOps.updateSessionCost(
     sessionId, cost,
-    report.efficiencyScore, report.loops.length,
-    report.exactRetries, report.errorRate, report.fileChurnScore, report.seqCycleCount,
+    ...(sessionRow && sessionRow.started_at < retentionCutoff()
+      // Retention deleted (some of) its events: keep what was measured with all of them
+      ? [sessionRow.efficiency_score ?? 100, sessionRow.loops_detected ?? 0, sessionRow.exact_retries, sessionRow.error_rate, sessionRow.file_churn_score, sessionRow.seq_cycle_count] as const
+      : [report.efficiencyScore, report.loops.length, report.exactRetries, report.errorRate, report.fileChurnScore, report.seqCycleCount] as const),
   )
 
   // ─── Predictive saturation ────────────────────────────────────────────────────
@@ -399,7 +405,8 @@ export const onCostUpdate: CostUpdateCallback = (sessionId, cost, source) => {
     }
 
     // ─── Context percentage threshold alerts ──────────────────────────────────
-    if (cost.context_window > 0) {
+    // The startup re-read goes through every old session: those are not news
+    if (cost.context_window > 0 && Date.now() - (cost.lastTs ?? Date.now()) < 10 * 60_000) {
       const pct = Math.round((cost.context_used / cost.context_window) * 100)
       if (pct >= 50) {
         let fired = contextThresholdsFired.get(sessionId)

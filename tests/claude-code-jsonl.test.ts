@@ -63,6 +63,16 @@ describe('processJSONL — duplicate content-block lines', () => {
     assert.equal(r2!.output_tokens, 20)
   })
 
+  test('a line caught half-written is counted once it is complete', async () => {
+    const f = tmpFile('partial')
+    const second = assistantLine('msg_2', 200, 'text') + '\n'
+    fs.writeFileSync(f, assistantLine('msg_1', 1000, 'text') + '\n' + second.slice(0, 60))
+    assert.equal((await processJSONL(f))!.input_tokens, 1000)
+
+    fs.appendFileSync(f, second.slice(60))
+    assert.equal((await processJSONL(f))!.input_tokens, 1200)
+  })
+
   test('lines without message.id are never dropped', async () => {
     const f = tmpFile('noid')
     const line = (input: number) => JSON.stringify({

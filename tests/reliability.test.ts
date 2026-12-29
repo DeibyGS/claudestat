@@ -14,7 +14,8 @@ import { localOnly } from '../src/middleware/local-only'
 import { makePlist, makeUnit } from '../src/service'
 import { calcCost } from '../src/pricing'
 import { weeklyDaysLeft } from '../src/quota-tracker'
-import { validateConfig } from '../src/config'
+import { readConfig, validateConfig, writeConfig } from '../src/config'
+import { onCostUpdate } from '../src/routes/events'
 import { getClaudestatDir, getPauseSignalFile } from '../src/paths'
 import { dbOps } from '../src/db'
 
@@ -24,7 +25,7 @@ describe('kill switch', () => {
   const now   = Date.now()
   const cfg   = { killSwitchEnabled: true, killSwitchThreshold: 95 }
   // `real` is the last API reading of this cycle; null when the API never answered
-  const quota = (cyclePct: number, real: number | null = cyclePct) => ({ cyclePct, cycleRealPct: real, cycleResetAt: now + HOUR })
+  const quota = (cyclePct: number, real: number | null = cyclePct) => ({ cyclePct, cycleReal: real === null ? null : { pct: real, resetAt: now + HOUR }, cycleResetAt: now + HOUR })
   const clean = () => {
     fs.rmSync(getPauseSignalFile(), { force: true })
     fs.rmSync(path.join(getClaudestatDir(), 'pause.resumed'), { force: true })
@@ -50,12 +51,24 @@ describe('kill switch', () => {
     assert.equal(readPauseSignal(), null)
   })
 
+  test('a real block keeps the API reset time when the current one is only a guess', () => {
+    updatePauseSignal(cfg, { ...quota(10, 96), cycleResetAt: now + 4 * HOUR }, now)
+    assert.equal(readPauseSignal()?.expiresAt, now + HOUR)
+  })
+
   test('resume holds until the cycle resets', () => {
     updatePauseSignal(cfg, quota(96), now)
     assert.equal(resumeFromPause(now), true)
     assert.equal(updatePauseSignal(cfg, quota(97), now + 60_000).blocked, false)
     assert.equal(readPauseSignal(), null)
-    assert.equal(updatePauseSignal(cfg, { ...quota(97), cycleResetAt: now + 6 * HOUR }, now + 2 * HOUR).blocked, true)
+    assert.equal(updatePauseSignal(cfg, { ...quota(97), cycleReal: { pct: 97, resetAt: now + 6 * HOUR } }, now + 2 * HOUR).blocked, true)
+  })
+
+  test('resuming from an estimate also covers the real cycle', () => {
+    updatePauseSignal(cfg, { cyclePct: 100, cycleReal: null, cycleResetAt: now + 60_000 }, now)
+    resumeFromPause(now)
+    const later = { cyclePct: 97, cycleReal: { pct: 97, resetAt: now + 4 * HOUR }, cycleResetAt: now + 4 * HOUR }
+    assert.equal(evaluateKillSwitch(cfg, later, now + 3 * 60_000).blocked, false)
   })
 
   test('turning it off removes the signal', () => {
@@ -82,7 +95,7 @@ describe('local API guard', () => {
   test('allows the CLI, the hooks and the dashboard', async () => {
     assert.equal(await status('POST', {}), 200)
     assert.equal(await status('POST', { host: 'localhost:7337', origin: 'http://localhost:7337', 'sec-fetch-site': 'same-origin' }), 200)
-    assert.equal(await status('GET', { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' }), 200)
+    assert.equal(await status('GET', { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }), 200)
   })
 
   test('rejects DNS rebinding, foreign origins and cross-site subrequests', async () => {
@@ -91,6 +104,7 @@ describe('local API guard', () => {
     assert.equal(await status('POST', { origin: 'null' }), 403)
     assert.equal(await status('POST', { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' }), 403)
     assert.equal(await status('GET', { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'no-cors' }), 403)
+    assert.equal(await status('GET', { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' }), 403)
   })
 })
 
@@ -122,6 +136,7 @@ describe('cost, quota pace and retention', () => {
     assert.equal(weeklyDaysLeft(50, now + 5 * day, now), 2)   // 50% in 2 days → 2 more
     assert.equal(weeklyDaysLeft(10, now + 5 * day, now), 5)   // slow pace → capped at the reset
     assert.equal(weeklyDaysLeft(0, now + 5 * day, now), null)
+    assert.equal(weeklyDaysLeft(105, now + 5 * day, now), 0)
   })
 
   test('retention deletes old events and turns but keeps the session and its totals', () => {
@@ -133,6 +148,28 @@ describe('cost, quota pace and retention', () => {
     dbOps.purgeDetailBefore(Date.now() - 90 * 24 * HOUR)
     assert.deepEqual(dbOps.getSessionEvents(id).map(e => e.ts), [kept])
     assert.ok(dbOps.getSession(id))
+  })
+
+  test('a call without PostToolUse closes when its result reaches the JSONL', () => {
+    const id = 'failed-call-session', ts = Date.now()
+    dbOps.upsertSession({ id, started_at: ts, last_event_at: ts, source: 'claude-code' })
+    dbOps.insertEvent({ session_id: id, type: 'PreToolUse', tool_name: 'Bash', ts, external_id: 'toolu_failed' })
+    assert.equal(dbOps.closeFinishedCalls([{ id: 'toolu_failed', ts: ts + 50 }, { id: 'toolu_unknown', ts }]).length, 1)
+    const [event] = dbOps.getSessionEvents(id)
+    assert.equal(event.type, 'Done')
+    assert.equal(event.duration_ms, 50)
+  })
+
+  test('re-reading a purged session keeps its loops and efficiency', () => {
+    const id = 'purged-session', old = Date.now() - 100 * 24 * HOUR
+    const cost = { cost_usd: 1, input_tokens: 1, output_tokens: 1, cache_read: 0, cache_creation: 0, context_used: 0, context_window: 0 } as any
+    dbOps.upsertSession({ id, started_at: old, last_event_at: old, source: 'claude-code' })
+    dbOps.updateSessionCost(id, cost, 45, 7)
+    const original = readConfig()
+    writeConfig({ ...original, retentionDays: 90 })
+    try { onCostUpdate(id, cost) } finally { writeConfig(original) }
+    assert.equal(dbOps.getSession(id)!.loops_detected, 7)
+    assert.equal(dbOps.getSession(id)!.efficiency_score, 45)
   })
 
   test('retentionDays accepts whole days only', () => {

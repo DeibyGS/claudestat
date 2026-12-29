@@ -60,9 +60,11 @@ export interface QuotaData {
   cycleResetAt:    number   // timestamp absoluto del próximo reset (rolling window)
   /** S7 — 'api' cuando cycleResetAt viene del OAuth usage API (resets_at real); 'estimated' en fallback (grid alineado a epoch). */
   cycleResetSource: 'api' | 'estimated'
-  /** Last cyclePct from the usage API in this cycle, null without one. Usage never
+  /** 'estimated' when the usage API has not answered lately: both percentages are local guesses. */
+  pctSource:       'api' | 'estimated'
+  /** Last usage API reading of the cycle still running, null without one. Usage never
    *  drops before the reset, so it stays a valid minimum after the API stops answering. */
-  cycleRealPct:    number | null
+  cycleReal:       { pct: number; resetAt: number } | null
   cycleStartTs:    number   // timestamp (ms) del primer mensaje del ciclo actual
   // Semanal por modelo (horas de actividad en ventanas de 5 min)
   weeklyHoursSonnet: number
@@ -123,7 +125,7 @@ export function weeklyDaysLeft(pct: number, resetAt: number, now = Date.now()): 
   const untilReset = resetAt - now
   const elapsed    = WEEK_MS - untilReset
   if (pct <= 0 || elapsed <= 0 || untilReset <= 0) return null
-  return Math.min((100 - pct) * elapsed / pct, untilReset) / (24 * 60 * 60 * 1000)
+  return Math.min(Math.max(0, 100 - pct) * elapsed / pct, untilReset) / (24 * 60 * 60 * 1000)
 }
 
 // ─── Entrada mínima del JSONL ─────────────────────────────────────────────────
@@ -349,6 +351,11 @@ interface UsageAPIResponse {
 // cache, so without this the daemon would retry on every 60s tick.
 let lastFetchAttempt = 0
 
+/** True when the cached reading belongs to a 5h cycle that is already over. */
+function cycleEnded(c: { cycleResetAt: number }, now: number): boolean {
+  return c.cycleResetAt > 0 && c.cycleResetAt <= now
+}
+
 let apiCache: { cyclePct: number; weeklyPctAll: number; cycleResetAt: number; weeklyResetAt?: number; ts: number } | null = null
 
 /**
@@ -362,7 +369,7 @@ export async function refreshFromApi(): Promise<void> {
   try {
     const raw  = fs.readFileSync(API_DISK_CACHE, 'utf8')
     const disk = JSON.parse(raw) as typeof apiCache
-    if (disk && !apiFetchDue(Date.now() - disk.ts)) {
+    if (disk && !apiFetchDue(Date.now() - disk.ts) && !cycleEnded(disk, Date.now())) {
       apiCache = disk
       invalidateQuotaCache()
       return
@@ -509,21 +516,24 @@ export function computeQuota(forcePlan?: ClaudePlan): QuotaData {
 
   // Override with API data if fresh — matches claude.ai exactly
   const apiFresh = apiCache != null && apiCacheValid(Date.now() - apiCache.ts)
-  const resolvedCyclePct     = apiFresh ? apiCache!.cyclePct                                       : cyclePct
+  // The cached reading belongs to a cycle that ended: a new one starts at 0
+  const windowEnded = apiFresh && cycleEnded(apiCache!, now)
+  const resolvedCyclePct     = windowEnded ? 0 : apiFresh ? apiCache!.cyclePct                     : cyclePct
   const resolvedWeeklyPctAll = apiFresh ? apiCache!.weeklyPctAll                                   : weeklyPctAll
-  const resolvedCycleResetAt = (apiFresh && apiCache!.cycleResetAt > 0) ? apiCache!.cycleResetAt  : cycleResetAt
+  const resolvedCycleResetAt = (apiFresh && apiCache!.cycleResetAt > now) ? apiCache!.cycleResetAt  : cycleResetAt
   const resolvedCycleResetMs = Math.max(0, resolvedCycleResetAt - now)
 
   const data: QuotaData = {
     cyclePrompts:       cycleEntries.filter(e => e.type === 'human').length,
     cycleLimit:        limits.prompts5h,
     cyclePct:          resolvedCyclePct,
-    cycleRealPct:      apiFresh || (apiCache != null && apiCache.cycleResetAt > now) ? apiCache!.cyclePct : null,
+    pctSource:         apiFresh ? 'api' : 'estimated',
+    cycleReal:         apiCache != null && apiCache.cycleResetAt > now ? { pct: apiCache.cyclePct, resetAt: apiCache.cycleResetAt } : null,
     cycleTokens,
     cycleLimitTokens: limits.tokens5h,
     cycleResetMs:     resolvedCycleResetMs,
     cycleResetAt:     resolvedCycleResetAt,
-    cycleResetSource: (apiFresh && apiCache!.cycleResetAt > 0) ? 'api' : 'estimated',
+    cycleResetSource: (apiFresh && apiCache!.cycleResetAt > now) ? 'api' : 'estimated',
     cycleStartTs:      cycleStart,
     weeklyHoursSonnet,
     weeklyHoursOpus,
@@ -533,7 +543,7 @@ export function computeQuota(forcePlan?: ClaudePlan): QuotaData {
     weeklyTokensHaiku,
     weeklyLimitSonnet: limits.weeklyHoursSonnet,
     weeklyLimitOpus:   limits.weeklyHoursOpus,
-    weeklyResetAt:     apiFresh && (apiCache!.weeklyResetAt ?? 0) > now ? apiCache!.weeklyResetAt! : nextWeekStart(weekStart),
+    weeklyResetAt:     (apiCache?.weeklyResetAt ?? 0) > now ? apiCache!.weeklyResetAt! : nextWeekStart(weekStart),
     weeklyPctAll:      resolvedWeeklyPctAll,
     weeklyModels:      weeklyModelShares(entries, weekStart),
     burnRateTokensPerMin,
